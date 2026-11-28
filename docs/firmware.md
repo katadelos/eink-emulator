@@ -56,7 +56,7 @@ from a device:
 | Kindle 4 | FTVDB lists only incremental updates |
 | Kindle Touch, Paperwhite 1 | Updates contain the kernel and rootfs but not U-Boot |
 | Kobo Mini, Touch | The builder needs a complete internal-card image |
-| Kobo Glo, Aura HD, Glo HD, Clara HD, Forma, Elipsa 2E | Updates omit the boot region, recovery partition and factory data |
+| Kobo Glo, Aura HD, Glo HD, Touch 2.0, Clara HD, Forma, Elipsa 2E | Updates omit the boot region, recovery partition and factory data |
 
 The guest compatibility changes were developed against recent releases.
 Older releases may need further changes; `create` stops with an error when a
@@ -183,6 +183,7 @@ For manual setup, place files under `firmware/MODEL/`:
 | Kobo Glo | See the [Glo file list](kobo-glo.md#firmware) |
 | Kobo Aura HD | See the [Aura HD file list](kobo-aura-hd.md#firmware) |
 | Kobo Glo HD | See the [Glo HD file list](kobo-glo-hd.md#firmware) |
+| Kobo Touch 2.0 | See the [Touch 2.0 file list](kobo-touch-2.md#firmware) |
 | Kobo Clara HD | See the [Clara HD file list](kobo-clara-hd.md#firmware) |
 | Kobo Forma | See the [Forma file list](kobo-forma.md#firmware) |
 | Kobo Elipsa 2E | See the [Elipsa 2E file list](kobo-elipsa-2e.md#firmware) |

@@ -16,7 +16,7 @@ SECTOR_SIZE = 512
 USERSTORE_SIZE = 1024**3
 HWCFG_OFFSET = 512 * 1024
 
-GLOHD_BATTERY_WAIT = """# The Ricoh driver reports zero until its first capacity calculation.
+RICOH_BATTERY_WAIT = """# The Ricoh driver reports zero until its first capacity calculation.
 for battery_wait in 1 2 3 4 5 6 7 8 9 10; do
     [ "$(cat /sys/devices/platform/pmic_battery.1/power_supply/mc13892_bat/capacity 2>/dev/null)" -gt 0 ] 2>/dev/null && break
     sleep 1
@@ -34,6 +34,8 @@ class Board:
     bootloader_name: str
     rom_plugin: bool
     root_partition_type: int = 0x83
+    user_partition_types: tuple[int, ...] = (0x0b, 0x0c)
+    display_resolution: int | None = None
 
 
 BOARDS = {
@@ -43,9 +45,12 @@ BOARDS = {
                            "u-boot.imx", False),
     "kobo-aura-hd": Board("kobo-aura-hd", "Aura HD", 28, 0x70000000,
                           "u-boot.bin", True),
-    # This captured Glo HD card labels its ext rootfs as FAT32 in the MBR.
+    # Both E60Q9X captures label their ext rootfs as FAT32.
     "kobo-glo-hd": Board("kobo-glo-hd", "Glo HD", 46, 0x80000000,
-                         "u-boot.imx", False, 0x0b),
+                         "u-boot.imx", False, 0x0b, display_resolution=5),
+    "kobo-touch-2": Board("kobo-touch-2", "Touch 2.0", 46, 0x80000000,
+                          "u-boot.imx", False, 0x0b, (0x07, 0x0b, 0x0c),
+                          display_resolution=0),
 }
 
 
@@ -64,15 +69,15 @@ class Partition:
 def parse_layout(
     mbr: bytes, *, board: Board | None = None,
 ) -> tuple[Partition, Partition, Partition]:
-    """Validate two system partitions followed by a FAT32 userstore."""
+    """Validate two system partitions followed by the original userstore."""
     if len(mbr) != SECTOR_SIZE or mbr[510:512] != b"\x55\xaa":
         raise ValueError("Kobo SD image requires a valid 512-byte MBR")
     partitions = []
     previous_end = 1
-    root_types = {board.root_partition_type} if board else {
-        profile.root_partition_type for profile in BOARDS.values()
-    }
-    for index, types in enumerate((root_types, {0x83}, {0x0b, 0x0c})):
+    profiles = (board,) if board else BOARDS.values()
+    root_types = {profile.root_partition_type for profile in profiles}
+    user_types = {t for profile in profiles for t in profile.user_partition_types}
+    for index, types in enumerate((root_types, {0x83}, user_types)):
         entry = mbr[446 + index * 16:462 + index * 16]
         start, sectors = struct.unpack_from("<II", entry, 8)
         partition = Partition(start, sectors, entry[4])
@@ -94,7 +99,11 @@ def identify_board(hwconfig: bytes) -> Board:
     pcb = hwconfig[16]
     for board in BOARDS.values():
         if board.pcb == pcb:
-            return board
+            # Kobo's kobo_config.sh distinguishes Pika and Alyssum on PCB 46
+            # by the Netronix DisplayResolution field (index 31).
+            if board.display_resolution is None or (
+                    hwconfig[15] > 31 and hwconfig[16 + 31] == board.display_resolution):
+                return board
     raise ValueError(f"Unsupported Kobo hardware configuration: PCB {pcb}")
 
 
@@ -147,12 +156,12 @@ def prepare_root(source: Path, output: Path, *, size: int, board: Board,
     if result.returncode not in (0, 1):
         raise ValueError(f"Could not recover the {board.description} root filesystem")
     rootfs.run(output, "rm /etc/udev.tgz", writable=True)
-    if board.model == "kobo-glo-hd":
+    if board.model in {"kobo-glo-hd", "kobo-touch-2"}:
         def wait_for_battery(contents: str) -> str:
-            needle = "/usr/local/Kobo/nickel -platform kobo -skipFontLoad &"
+            needle = "/usr/local/Kobo/hindenburg &\n"
             if contents.count(needle) != 1:
-                raise ValueError("Unrecognized Glo HD Nickel startup")
-            return contents.replace(needle, GLOHD_BATTERY_WAIT + needle)
+                raise ValueError(f"Unrecognized {board.description} Nickel startup")
+            return contents.replace(needle, needle + RICOH_BATTERY_WAIT)
 
         rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", wait_for_battery)
     if sideloaded:
@@ -202,6 +211,10 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str,
     with atomic_output(output) as staging, staging.open("wb") as disk:
         disk.truncate(disk_size)
         disk.write(region)
+        if user.type == 0x07:
+            # The replacement userstore is FAT32 LBA.
+            disk.seek(446 + 2 * 16 + 4)
+            disk.write(b"\x0c")
         disk.seek(446 + 2 * 16 + 12)
         disk.write(struct.pack("<I", USERSTORE_SIZE // SECTOR_SIZE))
         for source, partition in ((prepared, root), (artifacts["recoveryfs"], recovery)):

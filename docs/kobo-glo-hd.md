@@ -2,7 +2,7 @@
 
 The Glo HD (N437, Netronix E60Q9X) uses an i.MX6SL, 512 MiB RAM,
 a 1072 × 1448 display and an internal microSD card. Its Netronix hardware
-configuration identifies the board as PCB 46.
+configuration identifies it as PCB 46 with display resolution code 5.
 
 ## Firmware
 
@@ -57,8 +57,8 @@ multiple readers. Click or drag for touch input; press `P` for power.
 
 ## Hardware model
 
-`qemu/hw/arm/imx6sl-kobo-glo-hd.c` defines the independent
-`imx6sl-kobo-glo-hd` machine. Internal storage uses USDHC2 and Broadcom
+`qemu/hw/arm/imx6sl-kobo-e60q9x.c` defines the `imx6sl-kobo-glo-hd`
+machine and the shared E60Q9X board wiring. Internal storage uses USDHC2 and Broadcom
 BCM43362 Wi-Fi uses USDHC3. The board includes Neonode v3 infrared touch,
 Ricoh619 power management, TPS65185 display power and a Netronix MSP430
 frontlight controller.
@@ -77,4 +77,4 @@ Deep suspend keeps the virtual USB cable connected. The USB host suspends
 the bus after two seconds without traffic and resumes it for networking
 after the reader wakes. To sleep or wake Nickel, hold `P` briefly
 (about 400 ms). Very short taps can be missed during resume, while longer
-holds request power-off. RTC alarm wake is not modeled.
+holds request power-off.

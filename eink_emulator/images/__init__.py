@@ -27,9 +27,10 @@ def build_raw_image(
     builder = definition["builder"]
     if builder == "disk-copy":
         kobo.build(artifacts["disk"], output)
-    elif builder in {"clarahd", "aurahd", "glohd", "glo"}:
+    elif builder in {"clarahd", "aurahd", "glohd", "glo", "touch2"}:
         model = {"clarahd": "kobo-clara-hd", "aurahd": "kobo-aura-hd",
-                 "glohd": "kobo-glo-hd", "glo": "kobo-glo"}[builder]
+                 "glohd": "kobo-glo-hd", "glo": "kobo-glo",
+                 "touch2": "kobo-touch-2"}[builder]
         kobo_sd.build(output, artifacts, model=model,
                       sideloaded=definition.get("sideloaded", False))
     elif builder == "forma":
