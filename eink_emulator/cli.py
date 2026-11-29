@@ -5,19 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
-from . import ftvdb
 from .bases import ensure_base
 from .catalogue import load_catalogue, model_definition, parse_profile
 from .extensions import LocalCommand, discover_commands
@@ -26,40 +22,19 @@ from .firmware import (
     install_version, installed_versions, inventory,
 )
 from .images import addons
-from .qemu import QEMU_IMG, QEMU_SYSTEMS, build as build_qemu, qemu_system, require_qemu_tools
+from .launch import LaunchOptions, RuntimePaths, boot_firmware, display_args, drive_cache, launch_command
+from .qemu import QEMU_IMG, QEMU_SYSTEMS, build as build_qemu, require_qemu_tools
+from .qmp import QMPError, qmp_status
 from .ssh import LOGIN_KEY
 from .storage import (
-    base_families,
-    disk_info,
-    image_references,
-    open_files,
-    storage_lock,
-    unused_bases,
-    write_base,
-    write_json,
+    base_families, create_overlay, disk_info, image_references, machine_directory,
+    open_files, read_machine, storage_lock, unused_bases, write_base, write_json,
 )
-
 from .workspace import BASES_ROOT, BUILD_ROOT, FIRMWARE_ROOT, MACHINES_ROOT, ROOT
-
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 def fail(message: str) -> None:
     raise SystemExit(message)
-
-
-def validate_name(name: str) -> None:
-    if not NAME_RE.fullmatch(name):
-        fail("machine name must start with a lowercase letter or digit and contain only lowercase letters, digits, '-' or '_'")
-
-
-def run_checked(command: list[str], **kwargs: Any) -> None:
-    subprocess.run(command, check=True, **kwargs)
-
-
-def machine_directory(name: str) -> Path:
-    validate_name(name)
-    return MACHINES_ROOT / name
 
 
 def command_create(args: argparse.Namespace) -> None:
@@ -86,8 +61,7 @@ def command_create(args: argparse.Namespace) -> None:
     temporary.mkdir()
     try:
         disk = temporary / "disk.qcow2"
-        relative_base = os.path.relpath(base, temporary)
-        run_checked([str(QEMU_IMG), "create", "-f", "qcow2", "-F", "qcow2", "-b", relative_base, str(disk)])
+        create_overlay(QEMU_IMG, disk, base)
         manifest = {
             "base": str(base.relative_to(ROOT)),
             "created": datetime.now(timezone.utc).isoformat(),
@@ -118,270 +92,45 @@ def command_create(args: argparse.Namespace) -> None:
         print("SSH over Wi-Fi: port 2223 on the Kindle-QEMU network")
 
 
-def read_machine(name: str) -> tuple[Path, dict[str, Any]]:
-    directory = machine_directory(name)
-    manifest = directory / "machine.json"
-    try:
-        value = json.loads(manifest.read_text())
-    except FileNotFoundError:
-        fail(f"machine not found: {name}")
-    except json.JSONDecodeError as error:
-        fail(f"invalid machine manifest for {name}: {error}")
-    return directory, value
-
-
-def port(value: int) -> int:
-    if not 1 <= value <= 65535:
-        fail("SSH port must be between 1 and 65535")
-    return value
-
-
-def drive_cache(path: Path) -> str:
-    """Use writeback on btrfs, where writethrough's per-write fsync stalls boot."""
-    try:
-        result = subprocess.run(
-            ["stat", "-f", "-c", "%T", str(path)],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "writethrough"
-    return "writeback" if result.stdout.strip() == "btrfs" else "writethrough"
-
-
-def launch_command(args: argparse.Namespace) -> list[str]:
-    directory, manifest = read_machine(args.name)
-    model = manifest.get("model")
-    definition = model_definition(model)
-    # Only files passed directly to QEMU are required to launch a saved disk.
-    boot_method = definition.get("boot_method", "bios")
-    if boot_method not in {"bios", "kernel"}:
-        fail(f"unsupported firmware boot method: {boot_method}")
-    boot_role = "kernel" if boot_method == "kernel" else "bootloader"
-    runtime_roles = {boot_role, *definition.get("machine_firmware_properties", {}).values()}
-    if model == "kindle-paperwhite-4":
-        runtime_roles.update({"storage_bios", "falcon_bios"})
-    missing_roles = runtime_roles - definition["firmware"].keys()
-    if missing_roles:
-        fail(f"model catalogue has undefined runtime firmware roles: {', '.join(sorted(missing_roles))}")
-    runtime_definition = definition | {
-        "firmware": {
-            role: candidates for role, candidates in definition["firmware"].items()
-            if role in runtime_roles
-        },
-    }
-    version = manifest.get("firmware_version")
-    if version is not None and not (isinstance(version, str) and ftvdb.valid_version(version)):
-        fail(f"invalid firmware version in machine manifest: {args.name}")
-    artifacts = firmware_for(model, runtime_definition, version)
-    disk = directory / "disk.qcow2"
-    if not disk.is_file():
-        fail(f"machine disk is missing: {disk}")
-    machine_options = [definition["qemu_machine"]]
-    machine_options.extend(
-        f"{property_name}={value}"
-        for property_name, value in definition.get("machine_properties", {}).items()
-    )
-    for property_name, artifact_role in definition.get(
-        "machine_firmware_properties", {}
-    ).items():
-        try:
-            machine_options.append(f"{property_name}={artifacts[artifact_role]}")
-        except KeyError:
-            fail(
-                f"model catalogue maps machine property '{property_name}' "
-                f"to missing firmware role '{artifact_role}'"
-            )
-    supported_profiles = definition.get("device_profiles", [])
-    if supported_profiles:
-        profile = manifest.get("profile")
-        if profile not in supported_profiles:
-            fail(f"machine profile is missing or invalid: {args.name}")
-        machine_options.append(f"device-profile={profile}")
-    if model == "kindle-paperwhite-4":
-        machine_options.extend([
-            f"storage-bios={artifacts['storage_bios']}",
-            f"falcon-bios={artifacts['falcon_bios']}",
-        ])
-    command = [str(qemu_system(definition))]
-    if accel := definition.get("accel"):
-        command.extend(["-accel", accel])
-    if icount := definition.get("icount"):
-        # Keep short stock clockevent deadlines tied to guest execution.
-        command.extend(["-icount", icount])
-    command.extend([
-        "-name", args.name,
-        "-machine", ",".join(machine_options),
-        "-m", definition["memory"],
-        f"-{boot_method}", str(artifacts[boot_role]),
-        # The emulated card advertises no write cache. Complete writes durably,
-        # except on btrfs where writethrough stalls the first boot.
-        "-drive", f"file={disk},if=sd,index={definition['drive_index']},format=qcow2,cache={drive_cache(disk)}",
-    ])
-    runtime = runtime_paths(directory)
-    serial_index = definition.get("serial_index", 0)
-    for _ in range(serial_index):
-        command.extend(["-serial", "null"])
-    if model in {"kobo-mini", "kobo-touch", "kobo-glo", "kobo-aura-hd"}:
-        chardev = (
-            f"socket,id=console,path={runtime['serial']},server=on,wait=off,mux=on,logfile={runtime['serial_log']}"
-            if args.serial_socket
-            else "stdio,id=console,mux=on,signal=off"
-        )
-        command.extend([
-            "-chardev", chardev,
-            "-mon", "chardev=console,mode=readline",
-            "-serial", "chardev:console",
-            "-serial", "chardev:console",
-        ])
-    elif args.serial_socket:
-        command.extend([
-            "-chardev",
-            f"socket,id=serial{serial_index},path={runtime['serial']},server=on,wait=off,logfile={runtime['serial_log']}",
-            "-serial", f"chardev:serial{serial_index}",
-            "-monitor", "none",
-        ])
-    else:
-        command.extend(["-serial", "mon:stdio"])
-    if args.qmp_socket:
-        command.extend(["-qmp", f"unix:{runtime['qmp']},server=on,wait=off"])
-    if not definition.get("allow_reboot"):
-        command.append("-no-reboot")
-    network = definition["network"]
-    if wifi := network.get("wifi"):
-        ssh_port = port(args.wifi_ssh_port if "usb" in network else args.ssh_port)
-        command.extend([
-            "-netdev", f"user,id=wifi,hostfwd=tcp:127.0.0.1:{ssh_port}-:22",
-            "-global", f"{wifi['device']}.{wifi.get('netdev_property', 'netdev')}=wifi",
-        ])
-    if usb := network.get("usb"):
-        controller = usb["device"]
-        if usb["service"] == "telnet":
-            forwarded_port = port(args.telnet_port)
-            guest_port = 23
-        else:
-            forwarded_port = port(args.ssh_port)
-            guest_port = 22
-        command.extend([
-            "-netdev",
-            (
-                "user,id=usb,net=192.168.15.0/24,"
-                "host=192.168.15.201,dns=192.168.15.3,"
-                "dhcpstart=192.168.15.244,"
-                f"hostfwd=tcp:127.0.0.1:{forwarded_port}-192.168.15.244:{guest_port}"
-            ),
-            "-global", f"{controller}.netdev=usb",
-            "-global", f"{controller}.mac=ee:19:00:00:00:00",
-        ])
-    if args.usb_adb_port is not None:
-        controller = network.get("usb", {}).get("device")
-        if controller not in {"mt8110", "mt8113"}:
-            fail("USB ADB forwarding requires an MT8110 or MT8113 model")
-        adb_port = port(args.usb_adb_port)
-        command.extend([
-            "-chardev",
-            f"socket,id=usb-adb,host=127.0.0.1,port={adb_port},server=on,wait=off",
-            "-global", f"{controller}.usb-adb=usb-adb",
-        ])
-    if args.headless:
-        command.extend(["-display", "none"])
-    elif args.vnc:
-        command.extend(["-vnc", args.vnc])
-    elif sys.platform == "darwin":
-        command.extend(["-display", "cocoa,show-cursor=on"])
-    return command + list(args.qemu_args)
-
-
-def runtime_paths(directory: Path) -> dict[str, Path]:
-    name = directory.name
-    return {
-        "qmp": directory / f"{name}.qmp.sock",
-        "serial": directory / f"{name}.serial.sock",
-        "serial_log": directory / f"{name}.serial.log",
-    }
-
-
-def qmp_status(path: Path) -> dict[str, Any] | None:
-    client = socket.socket(socket.AF_UNIX)
-    client.settimeout(1.0)
-    try:
-        client.connect(str(path))
-    except (FileNotFoundError, ConnectionRefusedError):
-        client.close()
-        return None
-    except OSError as error:
-        client.close()
-        fail(f"cannot inspect existing QMP socket {path}: {error}")
-
-    stream = client.makefile("rwb", buffering=0)
-    try:
-        greeting = json.loads(stream.readline())
-        if "QMP" not in greeting:
-            fail(f"unexpected data on existing QMP socket: {path}")
-        for request_id, command in enumerate(("qmp_capabilities", "query-status"), 1):
-            stream.write(json.dumps({"execute": command, "id": request_id}).encode() + b"\n")
-            while True:
-                response = json.loads(stream.readline())
-                if response.get("id") != request_id:
-                    continue
-                if "error" in response:
-                    fail(f"existing QMP socket rejected {command}: {response['error']}")
-                if command == "query-status":
-                    result = response.get("return")
-                    return result if isinstance(result, dict) else {}
-                break
-    except (OSError, TimeoutError, json.JSONDecodeError) as error:
-        fail(f"existing QMP socket is unresponsive: {path}: {error}")
-    finally:
-        stream.close()
-        client.close()
-    return {}
-
-
-def attach_existing(directory: Path, status: dict[str, Any]) -> None:
-    state = status.get("status", "running")
-    print(f"{directory.name} is already {state}; reusing the existing QEMU process.")
-    runtime = runtime_paths(directory)
-    print(f"QMP: python3 {shlex.quote(str(ROOT / 'scripts/eink-qmp.py'))} --machine {directory.name} status")
-    if runtime["serial"].exists():
-        print(f"serial socket: {runtime['serial']}")
-    else:
-        print("serial remains attached to the original eink run process")
-
-
 def command_run(args: argparse.Namespace) -> None:
-    directory, manifest = read_machine(args.name)
-    runtime = runtime_paths(directory)
+    machine = read_machine(args.name)
+    runtime = RuntimePaths.for_machine(machine.directory)
+    qmp_hint = f"QMP: python3 {shlex.quote(str(ROOT / 'scripts/eink-qmp.py'))} --machine {args.name} status"
     if not args.dry_run:
-        status = qmp_status(runtime["qmp"])
+        status = qmp_status(runtime.qmp)
         if status is not None:
-            attach_existing(directory, status)
+            print(f"{args.name} is already {status.get('status', 'running')}; reusing the existing QEMU process.")
+            print(qmp_hint)
+            if runtime.serial.exists():
+                print(f"serial socket: {runtime.serial}")
+            else:
+                print("serial remains attached to the original eink run process")
             return
 
-    command = launch_command(args)
+    definition = model_definition(machine.model)
+    options = LaunchOptions(ssh_port=args.ssh_port, wifi_ssh_port=args.wifi_ssh_port,
+                            telnet_port=args.telnet_port, usb_adb_port=args.usb_adb_port,
+                            serial_socket=args.serial_socket, qmp_socket=args.qmp_socket)
+    command = launch_command(machine, definition, artifacts=boot_firmware(machine, definition),
+                             disk=machine.disk, cache=drive_cache(machine.disk), runtime=runtime, options=options)
+    command.extend(display_args(args.headless, args.vnc))
+    command.extend(args.qemu_args)
     if args.dry_run:
         print(shlex.join(command))
         return
-    definition = model_definition(manifest.get("model"))
-    qemu = qemu_system(definition)
     if args.qmp_socket:
-        runtime["qmp"].unlink(missing_ok=True)
-        print(f"QMP: python3 {shlex.quote(str(ROOT / 'scripts/eink-qmp.py'))} --machine {directory.name} status")
+        runtime.qmp.unlink(missing_ok=True)
+        print(qmp_hint)
     if args.serial_socket:
-        if runtime["serial"].exists():
-            fail(
-                f"serial socket path already exists: {runtime['serial']}\n"
-                "Remove it only after confirming that no QEMU process is using it."
-            )
-        if runtime["serial_log"].exists():
-            runtime["serial_log"].replace(
-                runtime["serial_log"].with_suffix(".log.previous")
-            )
-        print(f"serial socket: {runtime['serial']}")
+        if runtime.serial.exists():
+            fail(f"serial socket path already exists: {runtime.serial}\n"
+                 "Remove it only after confirming that no QEMU process is using it.")
+        if runtime.serial_log.exists():
+            runtime.serial_log.replace(runtime.serial_log.with_suffix(".log.previous"))
+        print(f"serial socket: {runtime.serial}")
     if args.qmp_socket or args.serial_socket:
         sys.stdout.flush()
-    require_qemu_tools(qemu)
+    require_qemu_tools(Path(command[0]))
     os.execv(command[0], command)
 
 
@@ -436,15 +185,13 @@ def print_table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
 def command_list(_: argparse.Namespace) -> None:
     rows: list[tuple[str, ...]] = []
     if MACHINES_ROOT.is_dir():
-        for directory in sorted(path for path in MACHINES_ROOT.iterdir() if path.is_dir() and not path.name.startswith(".")):
+        for directory in sorted(path for path in MACHINES_ROOT.glob("[!.]*") if path.is_dir()):
             try:
-                manifest = json.loads((directory / "machine.json").read_text())
-                disk = directory / "disk.qcow2"
-                state = "ready" if disk.is_file() and (ROOT / manifest["base"]).is_file() else "incomplete"
-                allocated = human_size(allocated_size(disk)) if disk.is_file() else "-"
-                rows.append((directory.name, str(manifest.get("model", "?")), str(manifest.get("firmware_version", "-")),
-                             state, allocated, str(manifest.get("created", "-"))[:10]))
-            except (OSError, KeyError, json.JSONDecodeError):
+                machine = read_machine(directory.name)
+                state = "ready" if machine.disk.is_file() and (ROOT / machine.base).is_file() else "incomplete"
+                allocated = human_size(allocated_size(machine.disk)) if machine.disk.is_file() else "-"
+                rows.append((directory.name, machine.model, machine.firmware_version or "-", state, allocated, machine.created[:10]))
+            except (OSError, ValueError):
                 rows.append((directory.name, "?", "-", "invalid", "-", "-"))
     if rows:
         print_table(("NAME", "MODEL", "FIRMWARE", "STATE", "OVERLAY", "CREATED"), rows)
@@ -490,10 +237,10 @@ def prune_bases(paths: list[Path], *, dry_run: bool) -> None:
 
 
 def command_delete(args: argparse.Namespace) -> None:
-    directory, _ = read_machine(args.name)
+    directory = read_machine(args.name).directory
     if directory.is_symlink():
         fail(f"refusing to delete a symlinked machine directory: {directory}")
-    qmp = runtime_paths(directory)["qmp"]
+    qmp = RuntimePaths.for_machine(directory).qmp
     if qmp.exists() and qmp_status(qmp) is not None:
         fail(f"machine is still running: {args.name}; stop it before deleting it")
     references = image_references(ROOT, QEMU_IMG, excluding=directory.resolve())
@@ -510,21 +257,20 @@ def command_delete(args: argparse.Namespace) -> None:
 
 
 def command_reset(args: argparse.Namespace) -> None:
-    directory, manifest = read_machine(args.name)
-    disk = directory / "disk.qcow2"
+    machine = read_machine(args.name)
+    directory = machine.directory
+    disk = machine.disk
     if directory.is_symlink() or disk.is_symlink():
         fail(f"refusing to reset a symlinked machine directory or disk: {args.name}")
     if not disk.is_file():
         fail(f"machine disk is missing: {disk}")
-    base_name = manifest.get("base")
-    if not isinstance(base_name, str) or not base_name:
-        fail(f"machine manifest has no valid base: {args.name}")
+    base_name = machine.base
     base = ROOT / base_name
     if not base.is_file():
         fail(f"machine base is missing: {base}")
     if not QEMU_IMG.is_file():
         fail("QEMU image tool is not built; run eink build")
-    qmp = runtime_paths(directory)["qmp"]
+    qmp = RuntimePaths.for_machine(directory).qmp
     if qmp.exists() and qmp_status(qmp) is not None:
         fail(f"machine is still running: {args.name}; stop it before resetting it")
     if open_files([disk]):
@@ -535,7 +281,7 @@ def command_reset(args: argparse.Namespace) -> None:
     if disk.resolve() in references:
         fail(f"another disk depends on machine {args.name}; cannot reset it")
     # Check the complete prepared-image chain, including with --dry-run.
-    run_checked([str(QEMU_IMG), "info", "--backing-chain", str(base)], stdout=subprocess.DEVNULL)
+    subprocess.run([str(QEMU_IMG), "info", "--backing-chain", str(base)], check=True, stdout=subprocess.DEVNULL)
     if args.dry_run:
         print(f"would reset {args.name} to {base_name}, discarding all guest changes")
         return
@@ -544,10 +290,8 @@ def command_reset(args: argparse.Namespace) -> None:
     os.close(fd)
     temporary = Path(name)
     try:
-        relative_base = os.path.relpath(base.resolve(), directory.resolve())
-        run_checked([str(QEMU_IMG), "create", "-q", "-f", "qcow2", "-F", "qcow2",
-                     "-b", relative_base, str(temporary)])
-        run_checked([str(QEMU_IMG), "check", "-q", "-f", "qcow2", str(temporary)])
+        create_overlay(QEMU_IMG, temporary, base)
+        subprocess.run([str(QEMU_IMG), "check", "-q", "-f", "qcow2", str(temporary)], check=True)
         if open_files([disk]):
             fail(f"machine disk is still in use: {args.name}; stop it before resetting it")
         temporary.replace(disk)
@@ -560,12 +304,13 @@ def command_reset(args: argparse.Namespace) -> None:
 def command_images(args: argparse.Namespace) -> None:
     if args.dry_run and not (args.prune or args.compact):
         fail("--dry-run requires --prune or --compact")
-    if args.compact:
-        command_compact(args)
-        return
-    if args.prune:
-        references = image_references(ROOT, QEMU_IMG)
-        prune_bases(unused_bases(ROOT, references), dry_run=args.dry_run)
+    if args.compact or args.prune:
+        with storage_lock(BUILD_ROOT):
+            if args.compact:
+                command_compact(args)
+            else:
+                references = image_references(ROOT, QEMU_IMG)
+                prune_bases(unused_bases(ROOT, references), dry_run=args.dry_run)
         return
     paths = sorted(BASES_ROOT.glob("*.qcow2")) if BASES_ROOT.is_dir() else []
     if MACHINES_ROOT.is_dir():
@@ -584,10 +329,7 @@ def command_images(args: argparse.Namespace) -> None:
 def command_repair_ssh(args: argparse.Namespace) -> None:
     from .ssh_repair import repair_disk
 
-    try:
-        repair_disk(QEMU_IMG, args.source.resolve(), args.output.resolve())
-    except ValueError as error:
-        fail(str(error))
+    repair_disk(QEMU_IMG, args.source.resolve(), args.output.resolve())
     print(f"Repaired disk: {args.output}")
     print("Cold-boot this disk. Saved RAM from the source disk cannot be restored with it.")
 
@@ -682,11 +424,10 @@ def command_import(args: argparse.Namespace) -> None:
         print(f"  {role}: {path.relative_to(ROOT)}")
 
 
-def parser(extensions: dict[str, LocalCommand] | None = None) -> argparse.ArgumentParser:
-    if extensions is None:
-        extensions = discover_commands(ROOT)
+def parser(extensions: dict[str, LocalCommand]) -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="eink", description=__doc__)
     root.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    root.set_defaults(lock_storage=False)
     commands = root.add_subparsers(dest="command", required=True)
 
     build = commands.add_parser("build", help="build QEMU and its image tool")
@@ -712,7 +453,7 @@ def parser(extensions: dict[str, LocalCommand] | None = None) -> argparse.Argume
     download = commands.add_parser("download", help="download and import a firmware version from FTVDB or Kobo")
     download.add_argument("version", help="firmware version, such as 5.20.1, or 'latest'")
     download.add_argument("--model", required=True)
-    download.set_defaults(handler=command_download)
+    download.set_defaults(handler=command_download, lock_storage=True)
 
     create = commands.add_parser("create", help="create a persistent machine")
     create.add_argument("name")
@@ -737,22 +478,23 @@ def parser(extensions: dict[str, LocalCommand] | None = None) -> argparse.Argume
                         help=f"opkg feed root for Kindle (default: {addons.OPKG_FEED})")
     create.add_argument("--no-motd", action="store_true",
                         help="keep the stock Kindle login message instead of the emulator banner")
-    create.set_defaults(handler=command_create)
+    create.set_defaults(handler=command_create, lock_storage=True)
 
     delete = commands.add_parser("delete", help="delete a stopped machine and prune unused shared bases")
     delete.add_argument("name")
     delete.add_argument("--dry-run", action="store_true", help="show what would be removed")
-    delete.set_defaults(handler=command_delete)
+    delete.set_defaults(handler=command_delete, lock_storage=True)
 
     reset = commands.add_parser("reset", help="discard guest changes and restore a stopped machine's prepared image")
     reset.add_argument("name")
     reset.add_argument("--dry-run", action="store_true", help="show the reset without changing the machine")
-    reset.set_defaults(handler=command_reset)
+    reset.set_defaults(handler=command_reset, lock_storage=True)
 
     run = commands.add_parser("run", help="launch a persistent machine")
     run.add_argument("name")
-    run.add_argument("--headless", action="store_true", help="disable graphical output")
-    run.add_argument("--vnc", metavar="ENDPOINT", help="use QEMU's VNC display")
+    display = run.add_mutually_exclusive_group()
+    display.add_argument("--headless", action="store_true", help="disable graphical output")
+    display.add_argument("--vnc", metavar="ENDPOINT", help="use QEMU's VNC display")
     run.add_argument("--ssh-port", type=int, default=2222, help="host USB SSH port, or Wi-Fi SSH port on Wi-Fi-only models (default: 2222)")
     run.add_argument("--wifi-ssh-port", type=int, default=2223, help="host Wi-Fi SSH port when USB networking is also configured (default: 2223)")
     run.add_argument("--telnet-port", type=int, default=2323, help="host USB telnet forwarding port for Kobos (default: 2323)")
@@ -773,7 +515,7 @@ def parser(extensions: dict[str, LocalCommand] | None = None) -> argparse.Argume
     repair = commands.add_parser("repair-ssh", help="copy a stopped QCOW2 disk and install the current SSH login key")
     repair.add_argument("source", type=Path)
     repair.add_argument("output", type=Path, help="new standalone QCOW2 disk for cold boot")
-    repair.set_defaults(handler=command_repair_ssh)
+    repair.set_defaults(handler=command_repair_ssh, lock_storage=True)
 
     images = commands.add_parser("images", help="list every generated disk image")
     maintenance = images.add_mutually_exclusive_group()
@@ -786,28 +528,27 @@ def parser(extensions: dict[str, LocalCommand] | None = None) -> argparse.Argume
     return root
 
 
+def dispatch(argv: list[str]) -> None:
+    extensions = discover_commands(ROOT)
+    arguments = parser(extensions)
+    if argv and argv[0] in extensions:
+        script = extensions[argv[0]].script
+        os.execv(sys.executable, [sys.executable, str(script), *argv[1:]])
+
+    extra = []
+    if argv and argv[0] in {"run", "qemu"} and "--" in argv:
+        boundary = argv.index("--")
+        argv, extra = argv[:boundary], argv[boundary + 1:]
+    args = arguments.parse_args(argv)
+    args.qemu_args = extra
+    with storage_lock(BUILD_ROOT) if args.lock_storage else nullcontext():
+        args.handler(args)
+
+
 def main() -> None:
     try:
-        extensions = discover_commands(ROOT)
-        arguments = parser(extensions)
-        if len(sys.argv) > 1 and sys.argv[1] in extensions:
-            script = extensions[sys.argv[1]].script
-            os.execv(sys.executable, [sys.executable, str(script), *sys.argv[2:]])
-    except (OSError, ValueError, argparse.ArgumentError) as error:
-        fail(str(error))
-    args, extra = arguments.parse_known_args()
-    if extra:
-        if args.command not in {"qemu", "run"} or extra[0] != "--":
-            fail("unrecognized arguments: " + " ".join(extra))
-        extra = extra[1:]
-    args.qemu_args = extra
-    try:
-        changes_storage = args.command in {"create", "delete", "reset", "download", "repair-ssh"} or (
-            args.command == "images" and (args.prune or args.compact)
-        )
-        with storage_lock(BUILD_ROOT) if changes_storage else nullcontext():
-            args.handler(args)
-    except (OSError, ValueError, EOFError) as error:
+        dispatch(sys.argv[1:])
+    except (OSError, ValueError, QMPError, EOFError, argparse.ArgumentError) as error:
         fail(str(error))
     except subprocess.CalledProcessError as error:
         fail(f"command failed with exit status {error.returncode}: {shlex.join(error.cmd)}")

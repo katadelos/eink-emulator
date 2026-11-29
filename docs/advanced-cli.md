@@ -20,9 +20,8 @@ before `--`.
 ## Pass QEMU options to a saved instance
 
 `./eink run pw6 --dry-run` prints the QEMU command for the saved reader.
-To pass extra options, put them after `--` and keep a launcher option between
-the instance name and `--`. For example, this boots the reader headless
-and discards that session's disk writes when QEMU exits.
+Put QEMU options after `--`. This boots the reader headless and discards
+that session's disk writes when QEMU exits.
 
 ```sh
 ./eink run pw6 --headless -- -snapshot

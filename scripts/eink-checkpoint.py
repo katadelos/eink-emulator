@@ -21,9 +21,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from eink_emulator import cli
+from eink_emulator.checkpoint import plan_capture, prepare_bundle, qemu_version
+from eink_emulator.launch import display_args, port
+from eink_emulator.qemu import QEMU_IMG, QEMU_SYSTEMS
 from eink_emulator.qmp import QMPClient, QMPError
 from eink_emulator.ssh_repair import repair_disk
+from eink_emulator.storage import create_overlay, read_machine, storage_lock, write_json
+from eink_emulator.workspace import BUILD_ROOT
 
 
 def checked_path(value: str) -> Path:
@@ -38,10 +42,6 @@ def read_bundle(bundle: Path, status: str) -> dict:
     if manifest["format"] != 1 or manifest["status"] != status:
         raise ValueError(f"expected a {status} checkpoint bundle")
     return manifest
-
-
-def qemu_version(binary: Path) -> str:
-    return subprocess.check_output([str(binary), "--version"], text=True).splitlines()[0]
 
 
 def wait_migration(client: QMPClient, timeout: float) -> dict:
@@ -59,7 +59,7 @@ def wait_migration(client: QMPClient, timeout: float) -> dict:
 
 def launch(bundle: Path, runtime: Path, manifest: dict, args: argparse.Namespace,
            *, resume: bool) -> None:
-    binary = cli.QEMU_SYSTEMS[manifest["arch"]]
+    binary = QEMU_SYSTEMS[manifest["arch"]]
     if qemu_version(binary) != manifest["qemu_version"]:
         raise ValueError("checkpoint requires the QEMU version recorded in checkpoint.json")
     if len(os.fsencode(runtime / "qmp.sock")) >= 100:
@@ -68,33 +68,26 @@ def launch(bundle: Path, runtime: Path, manifest: dict, args: argparse.Namespace
         bundle=str(bundle), runtime=str(runtime), disk=str(runtime / "disk.qcow2")
     ) for arg in manifest["arguments"]]
     if resume:
+        # The bundle records QEMU arguments. Override only the host side of its saved forwards.
         for index, argument in enumerate(command[:-1]):
             if argument != "-netdev":
                 continue
             options = command[index + 1].split(",")
             network = next((part[3:] for part in options if part.startswith("id=")), None)
-            port = (args.ssh_port if network == "usb" else
-                    args.wifi_ssh_port if network == "wifi" else None)
-            if port is None:
+            host_port = {"usb": args.ssh_port, "wifi": args.wifi_ssh_port}.get(network)
+            if host_port is None:
                 continue
-            if not 1 <= port <= 65535:
-                raise ValueError(f"invalid SSH port: {port}")
             hostfwd = next((i for i, part in enumerate(options)
                             if part.startswith("hostfwd=tcp:127.0.0.1:")), None)
             if hostfwd is None:
                 raise ValueError(f"no SSH forwarding for {network} network")
             options[hostfwd] = re.sub(r"^(hostfwd=tcp:127\.0\.0\.1:)\d+(-.*)$",
-                                      rf"\g<1>{port}\g<2>", options[hostfwd])
+                                      rf"\g<1>{port(host_port)}\g<2>", options[hostfwd])
             command[index + 1] = ",".join(options)
         command = [argument for argument in command if argument != "-no-reboot"]
         if not args.allow_reboot:
             command.append("-no-reboot")
-    if args.headless:
-        command.extend(["-display", "none"])
-    elif args.vnc:
-        command.extend(["-vnc", args.vnc])
-    elif sys.platform == "darwin":
-        command.extend(["-display", "cocoa,show-cursor=on"])
+    command.extend(display_args(args.headless, args.vnc))
     if resume:
         command.extend(["-incoming", "defer"])
     start = time.monotonic()
@@ -124,59 +117,16 @@ def start(args: argparse.Namespace) -> None:
     bundle = args.bundle
     if bundle.exists():
         raise ValueError(f"destination already exists: {bundle}")
-    source, machine = cli.read_machine(args.machine)
-    if machine["model"] not in {
+    machine = read_machine(args.machine)
+    if machine.model not in {
         "kindle-paperwhite-1", "kindle-paperwhite-3", "kindle-basic-2026", "kindle-4",
     }:
         raise ValueError("experimental checkpoints currently support kindle-paperwhite-1, "
                          "kindle-paperwhite-3, kindle-basic-2026 and kindle-4; "
                          "other models need device-state support and restore validation")
-    definition = cli.model_definition(machine["model"])
-    options = cli.parser().parse_args(["run", args.machine])
-    options.headless = True
-    options.ssh_port = args.ssh_port
-    options.wifi_ssh_port = args.wifi_ssh_port
-    options.telnet_port = args.telnet_port
-    options.serial_socket = options.qmp_socket = True
-    options.qemu_args = []
-    command = cli.launch_command(options)
-    # Display backends belong to the receiving host, not the saved machine.
-    display_index = command.index("-display")
-    del command[display_index:display_index + 2]
-    # convert takes a read lock and refuses an instance currently being written.
-    # The resulting standalone image has no dependency on workspace bases.
-    with cli.storage_lock(cli.BUILD_ROOT):
-        bundle.mkdir(parents=True)
-        runtime = bundle / "capture"
-        runtime.mkdir()
-        subprocess.run([str(cli.QEMU_IMG), "convert", "-O", "qcow2",
-                        str(source / "disk.qcow2"), str(runtime / "disk.qcow2")], check=True)
-        firmware = bundle / "firmware"
-        firmware.mkdir()
-        replacements = {str(source / "disk.qcow2"): "{disk}"}
-        paths = cli.runtime_paths(source)
-        replacements.update({str(paths[key]): "{runtime}/" + filename for key, filename in (
-            ("serial_log", "serial.log"), ("serial", "serial.sock"), ("qmp", "qmp.sock")
-        )})
-        for argument in command[1:]:
-            for part in argument.split(","):
-                candidate = Path(part.split("=", 1)[-1])
-                if candidate.is_absolute() and candidate.is_relative_to(cli.FIRMWARE_ROOT):
-                    if not candidate.is_file():
-                        raise ValueError(f"missing runtime firmware: {candidate}")
-                    shutil.copy2(candidate, firmware / candidate.name)
-                    replacements[str(candidate)] = "{bundle}/firmware/" + candidate.name
-        arguments = []
-        for argument in command[1:]:
-            for old, new in replacements.items():
-                argument = argument.replace(old, new)
-            arguments.append(argument)
-        manifest = {
-            "format": 1, "status": "booting", "model": machine["model"],
-            "profile": machine.get("profile"), "arch": definition.get("qemu_arch", "arm"),
-            "qemu_version": qemu_version(Path(command[0])), "arguments": arguments,
-        }
-        cli.write_json(bundle / "checkpoint.json", manifest)
+    manifest, sources = plan_capture(machine, ssh_port=args.ssh_port, wifi_ssh_port=args.wifi_ssh_port,
+                                     telnet_port=args.telnet_port)
+    runtime = prepare_bundle(bundle, machine.disk, sources, manifest)
     launch(bundle, runtime, manifest, args, resume=False)
     print(f"When the GUI is ready: python3 scripts/eink-checkpoint.py save {bundle}")
 
@@ -226,7 +176,7 @@ def seal(bundle: Path, runtime: Path, manifest: dict) -> None:
     # Wait for QEMU to release its disk lock, not merely acknowledge quit.
     deadline = time.monotonic() + 10
     while True:
-        result = subprocess.run([str(cli.QEMU_IMG), "info", "--output=json",
+        result = subprocess.run([str(QEMU_IMG), "info", "--output=json",
                                  str(runtime / "disk.qcow2")], capture_output=True, text=True)
         if result.returncode == 0:
             break
@@ -243,7 +193,7 @@ def seal(bundle: Path, runtime: Path, manifest: dict) -> None:
     (bundle / "disk.qcow2").chmod(0o444)
     (bundle / "memory.state").chmod(0o444)
     manifest["status"] = "ready"
-    cli.write_json(bundle / "checkpoint.json", manifest)
+    write_json(bundle / "checkpoint.json", manifest)
     shutil.rmtree(runtime)
 
 
@@ -252,8 +202,7 @@ def resume(args: argparse.Namespace) -> None:
     if args.runtime.exists():
         raise ValueError(f"runtime directory already exists: {args.runtime}")
     args.runtime.mkdir(parents=True)
-    subprocess.run([str(cli.QEMU_IMG), "create", "-q", "-f", "qcow2", "-F", "qcow2",
-                    "-b", str(args.bundle / "disk.qcow2"), str(args.runtime / "disk.qcow2")], check=True)
+    create_overlay(QEMU_IMG, args.runtime / "disk.qcow2", args.bundle / "disk.qcow2")
     launch(args.bundle, args.runtime, manifest, args, resume=True)
 
 
@@ -261,13 +210,13 @@ def rekey(args: argparse.Namespace) -> None:
     manifest = read_bundle(args.source, "ready")
     if args.bundle.exists():
         raise ValueError(f"destination already exists: {args.bundle}")
-    with cli.storage_lock(cli.BUILD_ROOT):
+    with storage_lock(BUILD_ROOT):
         runtime = args.bundle / "capture"
         runtime.mkdir(parents=True)
-        repair_disk(cli.QEMU_IMG, args.source / "disk.qcow2", runtime / "disk.qcow2")
+        repair_disk(QEMU_IMG, args.source / "disk.qcow2", runtime / "disk.qcow2")
         shutil.copytree(args.source / "firmware", args.bundle / "firmware")
         manifest["status"] = "booting"
-        cli.write_json(args.bundle / "checkpoint.json", manifest)
+        write_json(args.bundle / "checkpoint.json", manifest)
     # Never pair the patched disk with old memory, even for the first run.
     launch(args.bundle, runtime, manifest, args, resume=False)
     print(f"When the GUI is ready: python3 scripts/eink-checkpoint.py save {args.bundle}")
@@ -279,9 +228,6 @@ def main() -> None:
     boot = commands.add_parser("start", help="boot a standalone copy of a stopped instance")
     boot.add_argument("machine")
     boot.add_argument("bundle", type=checked_path)
-    display = boot.add_mutually_exclusive_group()
-    display.add_argument("--headless", action="store_true")
-    display.add_argument("--vnc")
     boot.add_argument("--ssh-port", type=int, default=2222)
     boot.add_argument("--wifi-ssh-port", type=int, default=2223)
     boot.add_argument("--telnet-port", type=int, default=2323)
@@ -292,9 +238,6 @@ def main() -> None:
     run = commands.add_parser("resume", help="resume in a new directory, preserving the checkpoint")
     run.add_argument("bundle", type=checked_path)
     run.add_argument("runtime", type=checked_path)
-    display = run.add_mutually_exclusive_group()
-    display.add_argument("--headless", action="store_true")
-    display.add_argument("--vnc")
     run.add_argument("--ssh-port", type=int)
     run.add_argument("--wifi-ssh-port", type=int)
     run.add_argument("--allow-reboot", action="store_true")
@@ -302,14 +245,15 @@ def main() -> None:
     repair = commands.add_parser("rekey", help="cold-boot a new checkpoint copy with the current SSH key, then save it")
     repair.add_argument("source", type=checked_path)
     repair.add_argument("bundle", type=checked_path)
-    display = repair.add_mutually_exclusive_group()
-    display.add_argument("--headless", action="store_true")
-    display.add_argument("--vnc")
     repair.set_defaults(handler=rekey)
+    for command in (boot, run, repair):
+        display = command.add_mutually_exclusive_group()
+        display.add_argument("--headless", action="store_true")
+        display.add_argument("--vnc")
     args = parser.parse_args()
     try:
         args.handler(args)
-    except (OSError, ValueError, QMPError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, EOFError, QMPError, subprocess.SubprocessError) as error:
         parser.exit(1, f"eink-checkpoint: {error}\n")
 
 

@@ -178,11 +178,8 @@ and hardware profile. To override a value for one run, pass QEMU options after
 `--`:
 
 ```sh
-./eink run NAME --qmp-socket -- -idme-serial '<value>' -idme-mac '<value>'
+./eink run NAME -- -idme-serial '<value>' -idme-mac '<value>'
 ```
-
-Keep a launcher option, such as `--qmp-socket`, between `NAME` and `--`.
-The current parser otherwise discards the separator and rejects the QEMU flags.
 
 Supported `-idme-*` flags depend on the QEMU machine. Explicit values take
 precedence over board and profile defaults, regardless of option order.

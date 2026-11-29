@@ -5,11 +5,59 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import tempfile
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
+
+from . import ftvdb
+from .workspace import MACHINES_ROOT
+
+
+def machine_directory(name: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+        raise ValueError("machine name must start with a lowercase letter or digit and contain only lowercase letters, digits, '-' or '_'")
+    return MACHINES_ROOT / name
+
+
+def read_manifest(path: Path) -> dict[str, Any]:
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict) or not isinstance(value.get("base"), str) or not value["base"]:
+        raise ValueError(f"{path}: machine manifest needs a nonempty base path")
+    return value
+
+
+@dataclass(frozen=True)
+class Machine:
+    directory: Path
+    model: str
+    base: Path
+    profile: str | None
+    firmware_version: str | None
+    created: str
+
+    @property
+    def disk(self) -> Path:
+        return self.directory / "disk.qcow2"
+
+
+def read_machine(name: str) -> Machine:
+    directory = machine_directory(name)
+    try:
+        data = read_manifest(directory / "machine.json")
+    except FileNotFoundError as error:
+        raise ValueError(f"machine not found: {name}") from error
+    model = data.get("model")
+    if not isinstance(model, str) or not model:
+        raise ValueError(f"invalid model in machine manifest: {name}")
+    version = data.get("firmware_version")
+    if version is not None and not (isinstance(version, str) and ftvdb.valid_version(version)):
+        raise ValueError(f"invalid firmware version in machine manifest: {name}")
+    return Machine(directory, model, Path(data["base"]), data.get("profile"), version,
+                   str(data.get("created", "-")))
 
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
@@ -17,6 +65,12 @@ def write_json(path: Path, value: dict[str, Any]) -> None:
     temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
     temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
     temporary.replace(path)
+
+
+def create_overlay(qemu_img: Path, disk: Path, base: Path) -> None:
+    relative_base = os.path.relpath(base.resolve(), disk.parent.resolve())
+    subprocess.run([str(qemu_img), "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                    "-b", relative_base, str(disk)], check=True)
 
 
 @contextmanager
@@ -143,11 +197,7 @@ def image_references(root: Path, qemu_img: Path, *, excluding: Path | None = Non
                 parent.is_relative_to(root / "machines") or "disk.qcow2" in names
             ):
                 try:
-                    manifest = json.loads(path.read_text())
-                    base = manifest["base"]
-                    if not isinstance(base, str) or not base:
-                        raise ValueError("base must be a nonempty path")
-                    roots.add(root / base)
+                    roots.add(root / read_manifest(path)["base"])
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     raise SystemExit(f"cannot inventory machine manifest {path}: {error}")
             elif path.suffix.lower() in {".qcow2", ".qcow", ".img", ".raw"} and path not in bases:

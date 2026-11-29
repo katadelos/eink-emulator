@@ -14,9 +14,10 @@ class QMPError(RuntimeError):
 
 
 class QMPClient:
-    def __init__(self, path: Path, timeout: float) -> None:
+    def __init__(self, path: Path, timeout: float, *, wait: bool = True) -> None:
         self.path = path
         self.timeout = timeout
+        self.wait = wait
         self.socket: socket.socket | None = None
         self.stream: Any = None
         self.request_id = 0
@@ -34,6 +35,8 @@ class QMPClient:
             except OSError as error:
                 last_error = error
                 candidate.close()
+                if not self.wait:
+                    raise
                 time.sleep(0.05)
         else:
             raise QMPError(f"cannot connect to {self.path}: {last_error}")
@@ -69,7 +72,10 @@ class QMPClient:
         if not line:
             raise QMPError("QMP disconnected")
         try:
-            return json.loads(line)
+            message = json.loads(line)
+            if not isinstance(message, dict):
+                raise QMPError(f"invalid QMP response: {line!r}")
+            return message
         except json.JSONDecodeError as error:
             raise QMPError(f"invalid QMP response: {line!r}") from error
 
@@ -102,3 +108,17 @@ class QMPClient:
     def hmp(self, command: str) -> str:
         return self.execute(
             "human-monitor-command", {"command-line": command})
+
+
+def qmp_status(path: Path) -> dict[str, Any] | None:
+    """Probe once. A refused or missing socket means no process is listening."""
+    try:
+        with QMPClient(path, 1.0, wait=False) as client:
+            status = client.execute("query-status")
+            if not isinstance(status, dict):
+                raise QMPError("malformed query-status reply")
+            return status
+    except (FileNotFoundError, ConnectionRefusedError):
+        return None
+    except (OSError, QMPError) as error:
+        raise QMPError(f"cannot inspect existing QMP socket {path}: {error}") from error

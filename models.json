@@ -876,6 +876,10 @@
       }
     },
     "device_profiles": ["production", "dvt"],
+    "machine_firmware_properties": {
+      "storage-bios": "storage_bios",
+      "falcon-bios": "falcon_bios"
+    },
     "firmware": {
       "bootloader": ["u-boot.bin"],
       "boot_image": ["boot.img"],
@@ -939,6 +943,7 @@
     "description": "Kobo Touch",
     "allow_reboot": true,
     "qemu_machine": "imx50-kobotouch",
+    "dual_serial_console": true,
     "memory": "256M",
     "builder": "disk-copy",
     "drive_index": 0,
@@ -959,6 +964,7 @@
   "kobo-mini": {
     "description": "Kobo Mini",
     "qemu_machine": "imx50-kobomini",
+    "dual_serial_console": true,
     "memory": "256M",
     "builder": "disk-copy",
     "drive_index": 0,
@@ -1081,6 +1087,7 @@
   "kobo-glo": {
     "description": "Kobo Glo",
     "qemu_machine": "imx50-kobo-glo",
+    "dual_serial_console": true,
     "memory": "256M",
     "builder": "glo",
     "drive_index": 0,
@@ -1103,6 +1110,7 @@
   "kobo-aura-hd": {
     "description": "Kobo Aura HD",
     "qemu_machine": "imx50-kobo-aura-hd",
+    "dual_serial_console": true,
     "memory": "512M",
     "builder": "aurahd",
     "drive_index": 0,

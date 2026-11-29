@@ -169,8 +169,6 @@ To jailbreak an existing instance instead, run the script over SSH; see
 ./eink delete NAME                              # Remove the instance and unused base images
 ```
 
-Keep a launcher option such as `--headless` between `NAME` and `--`.
-
 For a jailbroken baseline, finish the `--jbsh` first boot normally, then use
 `-- -snapshot` for every test run; each run then starts jailbroken. Starting
 with `-snapshot` before the jailbreak completes repeats it on every run.
