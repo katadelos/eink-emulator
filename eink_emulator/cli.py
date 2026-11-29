@@ -330,7 +330,7 @@ def command_create(args: argparse.Namespace) -> None:
     if addon_plan and addon_plan.get("jbsh"):
         print("jb.sh runs during the first boot, before the framework starts")
     if addon_plan and addon_plan.get("opkg"):
-        print(f"opkg installs and activates during the first boot from {addon_plan['opkg']['feed']}")
+        print(f"opkg and its default packages install on first boot from {addon_plan['opkg']['feed']}")
     if definition["network"].get("usb", {}).get("service") == "ssh":
         print(f"SSH over USB: ssh -i {shlex.quote(str(LOGIN_KEY))} -p 2222 root@127.0.0.1")
         print("SSH over Wi-Fi: use port 2223 after joining Kindle-QEMU")
@@ -989,7 +989,7 @@ def parser(extensions: dict[str, LocalCommand] | None = None) -> argparse.Argume
     create.add_argument("--jbsh", action="store_true",
                         help="jailbreak with the pinned jb.sh during the first boot (Paperwhite 2 and later)")
     create.add_argument("--no-opkg", "-no-opkg", action="store_true",
-                        help="skip the default opkg installation and activation on Kindle")
+                        help="skip opkg and its default packages on Kindle")
     create.add_argument("--opkg-feed", metavar="URL",
                         help=f"opkg feed root for Kindle (default: {addons.OPKG_FEED})")
     create.add_argument("--no-motd", action="store_true",

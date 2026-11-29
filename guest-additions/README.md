@@ -51,7 +51,9 @@ the message in their prepared image.
 New Kindle instances include `kindle/qemu-opkg` in the startup install hook.
 It installs opkg from the public bootstrap and activates the SDK immediately
 on the first boot, before the framework starts. No reboot is required. Later
-boots restore the SDK runtime without reinstalling it. The bootstrap selects
+boots restore the SDK runtime. After activation, the hook installs the
+[default Kindle packages](../docs/kindle-addons.md#opkg-beta) once, using
+the firmware version from the guest. The bootstrap selects
 `kindle5`, `kindlepw2` or `kindlehf` from the running firmware. Optional jailbreak
 setup runs before this hook.
 

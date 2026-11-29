@@ -72,3 +72,19 @@ else
     sh "$control/activate"
     echo 'opkg SDK activated'
 fi
+
+[ ! -f "$state/opkg-packages-installed" ] || exit 0
+
+set -- k2 ktrmnl kindle-epub
+firmware=$(awk '
+    $1 == "Kindle" && $2 ~ /^[0-9]+(\.[0-9]+)+$/ { print $2; exit }
+' /etc/prettyversion.txt) || firmware=
+if [ -n "$firmware" ] && "$control/run" opkg compare-versions "$firmware" '>=' 5.13.7; then
+    set -- "$@" kppmods
+fi
+
+echo "Installing default packages: $*"
+"$control/run" opkg update
+"$control/run" opkg install "$@"
+touch "$state/opkg-packages-installed"
+echo 'Default packages installed'

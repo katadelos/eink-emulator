@@ -50,7 +50,8 @@ and the optional [Nix shell](docs/advanced-cli.md#use-the-nix-shell).
 
 `create` downloads the firmware, builds QEMU if needed and prepares a disk
 for the instance named `pw6`. On first boot, the Paperwhite installs opkg
-and opens its Home screen without registration. Click the display to tap.
+and its [default packages](docs/kindle-addons.md#opkg-beta), then opens Home
+without registration. Click the display to tap.
 The terminal shows the serial console.
 
 For a different release or a firmware package you already have, follow the

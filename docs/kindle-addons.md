@@ -14,8 +14,11 @@ There are two ways to give an instance a jailbroken environment:
 ## opkg beta
 
 Every new Kindle instance installs opkg beta through a first-boot install hook
-and activates it immediately, before the framework starts. No reboot, extra
-flag or jailbreak is required:
+and activates it before the framework starts. The hook then installs `k2`,
+`ktrmnl` and `kindle-epub` from the selected feed. It also installs `kppmods`
+when the firmware version in the guest's `/etc/prettyversion.txt` is 5.13.7
+or newer. To use another feed or skip opkg and its packages, set the option
+when creating the instance.
 
 ```sh
 ./eink create pw6-opkg --model kindle-paperwhite-6 --profile production
@@ -52,10 +55,13 @@ The offline bundle includes a CA bundle; online installation copies the
 firmware's CA bundle into the SDK. The selected feed is recorded in
 `machine.json` and `/etc/eink-opkg-feed` in the guest.
 
-Later boots restore the SDK runtime without reinstalling it. Packages and the
-opkg database persist under `/mnt/us/.eink-sdk`. Activation mounts `/mnt/us`
-executable, even without a jailbreak. Create with `--no-opkg` and no jailbreak
-flags to retain the stock `noexec` mount. Login shells receive the SDK
+The default packages need network access on all three ABIs, including after
+an offline `kindle5` bootstrap. If a package download or installation fails,
+the next boot retries with the installed SDK. After installation succeeds,
+later boots only activate the SDK, so packages you uninstall stay removed.
+Packages and the opkg database persist under `/mnt/us/.eink-sdk`. Activation
+mounts `/mnt/us` executable, even without a jailbreak. Create with `--no-opkg`
+and no jailbreak flags to retain the stock `noexec` mount. Login shells receive the SDK
 environment; in an existing shell, run:
 
 ```sh
