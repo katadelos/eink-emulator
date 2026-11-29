@@ -1089,7 +1089,7 @@
     "qemu_machine": "imx50-kobo-glo",
     "dual_serial_console": true,
     "memory": "256M",
-    "builder": "glo",
+    "builder": "kobo-sd",
     "drive_index": 0,
     "network": {
       "usb": {
@@ -1112,7 +1112,8 @@
     "qemu_machine": "imx50-kobo-aura-hd",
     "dual_serial_console": true,
     "memory": "512M",
-    "builder": "aurahd",
+    "builder": "kobo-sd",
+    "supports_sideloaded": true,
     "drive_index": 0,
     "network": {
       "usb": {
@@ -1128,14 +1129,13 @@
       "boot_region": ["boot-region.img"],
       "rootfs": ["rootfs.img"],
       "recoveryfs": ["recoveryfs.img"]
-    },
-    "rootfs_overrides": ["elipsa2e"]
+    }
   },
   "kobo-glo-hd": {
     "description": "Kobo Glo HD",
     "qemu_machine": "imx6sl-kobo-glo-hd",
     "memory": "512M",
-    "builder": "glohd",
+    "builder": "kobo-sd",
     "drive_index": 0,
     "network": {
       "usb": {
@@ -1157,7 +1157,7 @@
     "description": "Kobo Touch 2.0",
     "qemu_machine": "imx6sl-kobo-touch-2",
     "memory": "256M",
-    "builder": "touch2",
+    "builder": "kobo-sd",
     "drive_index": 0,
     "network": {
       "usb": {
@@ -1179,7 +1179,7 @@
     "description": "Kobo Clara HD",
     "qemu_machine": "imx6sll-kobo-clara-hd",
     "memory": "512M",
-    "builder": "clarahd",
+    "builder": "kobo-sd",
     "drive_index": 0,
     "network": {
       "usb": {
@@ -1202,6 +1202,7 @@
     "qemu_machine": "imx6sll-kobo-forma",
     "memory": "512M",
     "builder": "forma",
+    "supports_sideloaded": true,
     "drive_index": 0,
     "network": {
       "usb": {
@@ -1916,6 +1917,7 @@
     "qemu_arch": "aarch64",
     "memory": "1G",
     "builder": "elipsa2e",
+    "supports_sideloaded": true,
     "drive_index": 0,
     "network": {
       "usb": {

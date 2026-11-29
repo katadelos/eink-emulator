@@ -13,6 +13,7 @@ from typing import Any
 from .bases import ensure_base
 from .catalogue import parse_profile
 from .firmware import firmware_for, install_version
+from .images import image_builder
 from .launch import RuntimePaths
 from .qemu import QEMU_IMG
 from .qmp import qmp_status
@@ -29,9 +30,12 @@ def create_machine(name: str, model: str, definition: dict[str, Any], *,
     target = machine_directory(name)
     if target.exists():
         raise ValueError(f"machine already exists: {name}")
-    version = install_version(model, definition, firmware) if firmware else None
-    artifacts = firmware_for(model, definition, version)
-    base, fingerprint = ensure_base(model, definition, artifacts)
+    builder = image_builder(model, definition)
+    if firmware:
+        version, artifacts = install_version(model, definition, firmware)
+    else:
+        version, artifacts = None, firmware_for(model, definition)
+    base, fingerprint = ensure_base(model, definition, artifacts, builder)
 
     MACHINES_ROOT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=MACHINES_ROOT) as staging:

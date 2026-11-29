@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -29,12 +30,9 @@ ROOTFS_LIMITS = {
 }
 
 
-def build(output: Path, artifacts: dict[str, Path], definition: dict[str, Any]) -> None:
+def build(output: Path, artifacts: dict[str, Path], *, definition: dict[str, Any],
+          assemble: Callable[[Path, dict[str, Path], dict[str, Any], Path], None]) -> None:
     builder = definition["builder"]
-    try:
-        assemble = BUILDERS[builder]
-    except KeyError:
-        raise ValueError(f"unknown Kindle image builder: {builder}") from None
     with tempfile.TemporaryDirectory(prefix="kindle-rootfs-", dir=output.parent) as temporary:
         prepared = Path(temporary) / "rootfs.img"
         rootfs.copy_source(artifacts["rootfs"], prepared, maximum_size=ROOTFS_LIMITS.get(builder))

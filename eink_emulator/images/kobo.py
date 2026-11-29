@@ -9,8 +9,9 @@ from . import kobo_startup
 from .common import atomic_output
 
 
-def build(source: Path, output: Path) -> None:
+def build(output: Path, artifacts: dict[str, Path]) -> None:
     """Keep the dumped partition layout and change only the prepared rootfs."""
+    source = artifacts['disk']
     with source.open('rb') as disk:
         mbr = disk.read(512)
         if mbr[510:512] != b'\x55\xaa' or mbr[450] != 0x83:

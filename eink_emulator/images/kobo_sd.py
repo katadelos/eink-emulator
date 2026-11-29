@@ -157,8 +157,6 @@ def prepare_root(source: Path, output: Path, *, size: int, board: Board,
 
 def build(output: Path, artifacts: dict[str, Path], *, model: str,
           sideloaded: bool = False) -> None:
-    if sideloaded and model != "kobo-aura-hd":
-        raise ValueError(f"Sideloaded mode is not supported by {model}")
     region = artifacts["boot_region"].read_bytes()
     board = identify_board(region[HWCFG_OFFSET:HWCFG_OFFSET + SECTOR_SIZE])
     root, recovery, user = parse_layout(region[:SECTOR_SIZE], board=board)

@@ -32,8 +32,6 @@ from .workspace import FIRMWARE_ROOT, ROOT
 def command_create(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     if args.sideloaded:
-        if definition["builder"] not in {"aurahd", "forma", "elipsa2e"}:
-            raise SystemExit("--sideloaded is only supported by Kobo Aura HD, Forma and Elipsa 2E")
         definition["sideloaded"] = True
     addon_plan = addons.plan(args.model, jailbreak=args.jailbreak, kual=args.kual,
                              mrpi=args.mrpi, jbsh=args.jbsh, no_opkg=args.no_opkg,
@@ -177,7 +175,7 @@ def command_compact(args: argparse.Namespace) -> None:
 @storage_lock()
 def command_download(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
-    version = install_version(args.model, definition, args.version)
+    version, _ = install_version(args.model, definition, args.version)
     print(f"{definition['description']} firmware {version}: {firmware_directory(args.model, version).relative_to(ROOT)}")
     profiles = definition.get("device_profiles", [])
     profile = f" --profile {profiles[0]}" if profiles else ""
@@ -229,7 +227,7 @@ def parser(extensions: dict[str, LocalCommand]) -> argparse.ArgumentParser:
     )
     create.add_argument(
         "--sideloaded", action="store_true",
-        help="initialize Kobo Aura HD, Forma or Elipsa 2E in offline sideloaded mode, skipping setup",
+        help="skip account setup on Kobo models that support offline sideloaded mode",
     )
     create.add_argument("--jailbreak", action="store_true", help="prepare Kindle developer update key, debug/exec flags and root helper")
     create.add_argument("--kual", action="store_true", help="pre-install pinned KUAL (includes --jailbreak)")

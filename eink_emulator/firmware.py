@@ -293,8 +293,8 @@ def resolve_release(model: str, source: FirmwareSource, version: str) -> ftvdb.R
     )
 
 
-def install_version(model: str, definition: dict[str, Any], version: str) -> str:
-    """Use a complete installed version offline, or fetch and import its release."""
+def install_version(model: str, definition: dict[str, Any], version: str) -> tuple[str, dict[str, Path]]:
+    """Return the resolved version and its files, importing any missing firmware."""
     source = firmware_source(model, definition)
     release = resolve_release(model, source, version) if version == "latest" else None
     if release is not None:
@@ -302,24 +302,23 @@ def install_version(model: str, definition: dict[str, Any], version: str) -> str
     elif not ftvdb.valid_version(version):
         raise ValueError(f"invalid firmware version {version!r} (expected a version such as 5.20.1, or 'latest')")
     destination = firmware_directory(model, version)
+    selected = {}
     missing = None
     if destination.exists():
         if not destination.is_dir():
             raise ValueError(f"firmware destination is not a directory: {destination}")
-        _, absent = resolve_artifacts(definition, destination)
+        selected, absent = resolve_artifacts(definition, destination)
         missing = [item.role for item in absent]
         if not missing:
             if release is not None:
                 print(f"latest {definition['description']} firmware is {version} (already installed)")
-            return version
+            return version, selected
 
     if release is None:
         release = resolve_release(model, source, version)
     suffix = Path(urllib.parse.urlparse(release.urls[0]).path).suffix or ".bin"
     cached = ftvdb.fetch(release, DOWNLOADS_ROOT / f"{source.package}-{release.version}{suffix}")
     print(f"Importing firmware {release.version} into {destination.relative_to(ROOT)}", flush=True)
-    import_package(model, definition, cached, destination, missing=missing)
-    if missing:
-        firmware_for(model, definition, release.version)
+    installed = import_package(model, definition, cached, destination, missing=missing)
     cached.unlink()
-    return release.version
+    return version, selected | installed
