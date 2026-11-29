@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import bellatrix, bellatrix_waveform, rootfs, scribe_waveform_partition
+from . import bellatrix, bellatrix_waveform, gpt, rootfs, scribe_waveform_partition
+from .common import find_tool, write_partition
 
 MIB = 1024**2
 ROOTFS_SIZE = 768 * MIB
@@ -64,7 +65,7 @@ def initialize_persistent_filesystems(
             with filesystem.open("wb") as output:
                 output.truncate(layout[name][1] * 512)
             command = [
-                bellatrix.find_tool("mke2fs"), "-q", "-F", "-t", filesystem_type,
+                find_tool("mke2fs"), "-q", "-F", "-t", filesystem_type,
                 "-L", label, "-E", "lazy_itable_init=0,lazy_journal_init=0",
             ]
             if name == "varlocal":
@@ -72,7 +73,7 @@ def initialize_persistent_filesystems(
             command.append(str(filesystem))
             subprocess.run(command, check=True, env=environment)
             subprocess.run(
-                [bellatrix.find_tool("tune2fs"), "-c", "0", "-i", "0", str(filesystem)],
+                [find_tool("tune2fs"), "-c", "0", "-i", "0", str(filesystem)],
                 check=True, stdout=subprocess.DEVNULL,
             )
             if name == "varlocal":
@@ -85,7 +86,7 @@ def initialize_persistent_filesystems(
                     "set_inode_field /NEW_VAR_LOCAL gid 0",
                     "set_inode_field /NEW_VAR_LOCAL mode 0100644",
                 ], writable=True)
-            bellatrix.write_partition(image, layout, name, filesystem)
+            write_partition(image, layout, name, filesystem)
 
 
 def build(
@@ -102,10 +103,10 @@ def build(
     if size % 512 or size < 4 * 1024**3:
         raise ValueError("Bellatrix3 disk must be sector-aligned and at least 4 GiB")
 
-    layout = bellatrix.create_image(
+    layout = gpt.create_image(
         image, size, partitions=PARTITIONS, namespace=f"bellatrix3-{board}",
     )
-    bellatrix.write_partition(image, layout, "kernel", boot_image)
+    write_partition(image, layout, "kernel", boot_image)
     fixture = bellatrix_waveform.write_waveform(
         image.parent / "synthetic-waveform", product=board,
     )
@@ -117,9 +118,9 @@ def build(
             waveform_partition, fixture, partition_start=layout["wfm"][0],
             volume_label="SCRIBE WFM ",
         )
-        bellatrix.write_partition(image, layout, "wfm", waveform_partition)
+        write_partition(image, layout, "wfm", waveform_partition)
     rootfs.prepare_bellatrix3(prepared_rootfs, board=board, waveform=fixture)
-    bellatrix.write_partition(image, layout, "rootfs", prepared_rootfs)
+    write_partition(image, layout, "rootfs", prepared_rootfs)
     initialize_persistent_filesystems(image, layout, original_rootfs)
     # /keys is intentionally empty: DHAv2-optee skips that mount.
     # The stock dual-filesystem userstore probe accepts this ext4 layout.

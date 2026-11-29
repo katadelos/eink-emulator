@@ -6,7 +6,8 @@ import struct
 import tempfile
 from pathlib import Path
 
-from . import bellatrix, rootfs, scribe_waveform, scribe_waveform_partition
+from . import bellatrix, gpt, rootfs, scribe_waveform, scribe_waveform_partition
+from .common import write_partition
 
 MIB = 1024**2
 
@@ -145,11 +146,11 @@ def build(
             raise ValueError(f"{platform} rootfs is missing its stock AVB footer")
     if size % 512:
         raise ValueError("disk size must be sector-aligned")
-    layout = bellatrix.create_image(
+    layout = gpt.create_image(
         image, size, partitions=partitions(rootfs_size),
         namespace=PLATFORM_NAMESPACES[platform],
     )
-    bellatrix.write_partition(image, layout, "firmware", firmware_image)
+    write_partition(image, layout, "firmware", firmware_image)
     with tempfile.TemporaryDirectory(
         prefix=".mt8115-prepared-", dir=image.parent,
     ) as temporary:
@@ -167,8 +168,8 @@ def build(
         )
         rootfs.prepare_usb_network(prepared_root, mass_storage=False)
         prepare_boot(boot_image, prepared_boot)
-        bellatrix.write_partition(image, layout, "kernel", prepared_boot)
-        bellatrix.write_partition(image, layout, "system", prepared_root)
+        write_partition(image, layout, "kernel", prepared_boot)
+        write_partition(image, layout, "system", prepared_root)
     # Emulator-specific stimulus, clearly named and reproducible.
     waveform_directory = image.parent / "synthetic-waveform"
     waveform = scribe_waveform.write_waveform(
@@ -178,6 +179,6 @@ def build(
     scribe_waveform_partition.build(
         waveform_image, waveform, partition_start=layout["wfm"][0],
     )
-    bellatrix.write_partition(image, layout, "wfm", waveform_image)
+    write_partition(image, layout, "wfm", waveform_image)
     initialize_factory_data(image, layout)
     bellatrix.create_ext4_userstore(image, layout)

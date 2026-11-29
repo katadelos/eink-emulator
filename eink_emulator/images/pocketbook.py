@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import rootfs
 from .common import atomic_output
-from .forma import write_userstore
+from .fat import write_userstore
 from .pocketbook_firmware import validate_filesystems, validate_uimage
 
 MIB = 1024**2

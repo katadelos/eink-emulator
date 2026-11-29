@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import rootfs
 from .common import atomic_output
-from .forma import write_userstore
+from .fat import write_userstore
 from .kobo import prepare_network
 
 SECTOR_SIZE = 512

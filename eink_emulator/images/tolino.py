@@ -6,7 +6,6 @@ explicit emulator fixtures, not a recovered physical-device image.
 """
 from __future__ import annotations
 
-import gzip
 import hashlib
 import re
 import shutil
@@ -16,13 +15,12 @@ import tarfile
 import tempfile
 import uuid
 import zipfile
-import zlib
 from pathlib import Path
 from typing import BinaryIO
 
-from . import bellatrix, bellatrix_waveform, rootfs
-from .common import atomic_output
-from .forma import write_userstore
+from . import bellatrix_waveform, gpt, ntx_waveform, rootfs
+from .common import atomic_output, copy_sparse
+from .fat import write_userstore
 from ..ssh import ensure_login_key
 
 MIB = 1024**2
@@ -342,30 +340,12 @@ def empty_ntx_firmware() -> bytes:
 
 
 def write_gpt(disk, *, profile: str) -> dict[str, tuple[int, int]]:
-    last = DISK_SIZE // 512 - 1
-    partitions = (*PARTITIONS, ("userdata", USER_START, last - 33 - USER_START + 1))
-    entries = bytearray(128 * 128)
-    for index, (name, start, count) in enumerate(partitions):
-        identity = ROOT_UUID if name == "system_a" else uuid.uuid5(
-            uuid.NAMESPACE_DNS, f"eink-emulator-{PROFILES[profile]['model']}-{name}",
-        )
-        struct.pack_into("<16s16sQQQ72s", entries, index * 128,
-                         bellatrix.LINUX_FS.bytes_le, identity.bytes_le,
-                         start, start + count - 1, 0, name.encode("utf-16-le"))
-    mbr = bytearray(512)
-    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\x02\0", 0xEE,
-                               b"\xff\xff\xff", 1, last)
-    mbr[510:] = b"\x55\xaa"
-    disk.seek(0)
-    disk.write(mbr)
-    disk_id = uuid.uuid5(uuid.NAMESPACE_DNS, f"eink-emulator-{PROFILES[profile]['model']}")
-    for current, backup, table_at in ((1, last, 2), (last, 1, last - 32)):
-        disk.seek(current * 512)
-        disk.write(bellatrix.make_header(current, backup, table_at, 34,
-                                        last - 33, disk_id, zlib.crc32(entries)))
-        disk.seek(table_at * 512)
-        disk.write(entries)
-    return {name: (start, count) for name, start, count in partitions}
+    sectors = DISK_SIZE // 512
+    layout = {name: (start, count) for name, start, count in PARTITIONS}
+    layout["userdata"] = (USER_START, sectors - 33 - USER_START)
+    gpt.write_layout(disk, sectors, layout, namespace=PROFILES[profile]["model"],
+                     partition_guids={"system_a": ROOT_UUID})
+    return layout
 
 
 def build_waveform(output: Path, *, profile: str) -> None:
@@ -376,20 +356,7 @@ def build_waveform(output: Path, *, profile: str) -> None:
     # The shared driver uses 0x72 for CFA (including GCC16/GLRC16) and 0x58
     # for monochrome panels; Elipsa's 0x59 has no entry in its mode table.
     waveform[0x50] = 0x72 if PROFILES[profile]["colour"] else 0x58
-    with tempfile.TemporaryDirectory(prefix="eink-tolino-waveform-") as temporary:
-        seed = Path(temporary)
-        (seed / "wf_lut.gz").write_bytes(gzip.compress(waveform, mtime=0))
-        with output.open("wb") as image:
-            image.truncate(10 * MIB)
-        subprocess.run([
-            str(bellatrix.find_tool("mke2fs")), "-q", "-F", "-t", "ext4",
-            "-O", "^metadata_csum,^orphan_file", "-d", str(seed), str(output),
-        ], check=True)
-    rootfs.run_many(output, [
-        "set_inode_field /wf_lut.gz uid 0",
-        "set_inode_field /wf_lut.gz gid 0",
-        "set_inode_field /wf_lut.gz mode 0100644",
-    ], writable=True)
+    ntx_waveform.write_partition(output, waveform, 10 * MIB)
 
 
 def build(output: Path, artifacts: dict[str, Path], *, profile: str) -> None:
@@ -413,7 +380,7 @@ def build(output: Path, artifacts: dict[str, Path], *, profile: str) -> None:
                 start, sectors = layout[partition]
                 if source.stat().st_size > sectors * 512:
                     raise ValueError(f"{source.name} exceeds its Tolino {partition} partition")
-                bellatrix.copy_sparse(source, disk, start * 512)
+                copy_sparse(source, disk, start * 512)
             disk.seek(layout["hwcfg"][0] * 512)
             disk.write(hardware_config(profile=profile))
             disk.seek(layout["ntxfw"][0] * 512)

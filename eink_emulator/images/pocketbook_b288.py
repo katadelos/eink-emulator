@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import rootfs
 from .common import atomic_output
-from .forma import write_userstore
+from .fat import write_userstore
 from .pocketbook_firmware import SUNXI_FILES, validate_filesystems, validate_sunxi_boot
 from .pocketbook import build_waveform as neutral_waveform_header
 

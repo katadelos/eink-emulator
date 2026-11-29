@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import rootfs
 from .common import atomic_output
-from .forma import write_userstore
+from .fat import write_userstore
 from .pocketbook_firmware import validate_filesystems
 from .pocketbook import build_waveform as waveform_header
 from .pocketbook_b288 import factory_font_cache_seed, partition_entry, write_bootfs

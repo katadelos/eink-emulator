@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import bellatrix, rootfs
-from .common import atomic_output
+from . import gpt, rootfs
+from .common import atomic_output, find_tool, write_partition
 
 MIB = 1024**2
 DISK_SIZE = 64 * 1024**3
@@ -45,7 +45,7 @@ def create_factory(output: Path) -> None:
         with persist.open("wb") as stream:
             stream.truncate(PERSIST_SIZE)
         subprocess.run([
-            str(bellatrix.find_tool("mke2fs")), "-q", "-F", "-t", "ext4",
+            str(find_tool("mke2fs")), "-q", "-F", "-t", "ext4",
             "-b", "1024", "-O", "none,filetype,extents,sparse_super,large_file",
             "-L", "persist", "-d", str(tree), str(persist),
         ], check=True)
@@ -121,20 +121,20 @@ def build(output: Path, artifacts: dict[str, Path]) -> None:
                          "wpa_supplicant.service")
         ], writable=True)
         with atomic_output(output) as staging:
-            layout = bellatrix.create_image(staging, DISK_SIZE, partitions=PARTITIONS,
+            layout = gpt.create_image(staging, DISK_SIZE, partitions=PARTITIONS,
                                              namespace="ferrari", user_partition="home")
             for name in ("root_a", "root_b"):
-                bellatrix.write_partition(staging, layout, name, prepared)
+                write_partition(staging, layout, name, prepared)
             for name in ("data", "home"):
                 image = work / f"{name}.img"
                 with image.open("wb") as stream:
                     stream.truncate(layout[name][1] * 512)
                 command = [
-                    str(bellatrix.find_tool("mke2fs")), "-q", "-F", "-t", "ext4",
+                    str(find_tool("mke2fs")), "-q", "-F", "-t", "ext4",
                     "-O", "none,has_journal,filetype,extents,sparse_super,large_file,uninit_bg,dir_nlink,extra_isize",
                     "-L", name,
                 ]
                 if name == "data":
                     command += ["-d", str(data_tree)]
                 subprocess.run(command + [str(image)], check=True)
-                bellatrix.write_partition(staging, layout, name, image)
+                write_partition(staging, layout, name, image)

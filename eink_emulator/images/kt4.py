@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import bellatrix, imx6_mmc
+from . import bellatrix, gpt, imx6_mmc
+from .common import find_tool, write_partition
 
 MIB = 1024**2
 DISK_SIZE = 2 * 1024**3
@@ -29,11 +30,11 @@ JAEGER_PARTITIONS = [
 
 
 def build(output: Path, *, boot_image: Path, rootfs_image: Path) -> None:
-    layout = bellatrix.create_image(
+    layout = gpt.create_image(
         output, DISK_SIZE, partitions=JAEGER_PARTITIONS, namespace="jaeger"
     )
-    bellatrix.write_partition(output, layout, "kernel", boot_image)
-    bellatrix.write_partition(output, layout, "rootfs", rootfs_image)
+    write_partition(output, layout, "kernel", boot_image)
+    write_partition(output, layout, "rootfs", rootfs_image)
     # Recovery mounts the synthetic waveform store in p2 directly as VFAT.
     with output.open("r+b") as image:
         imx6_mmc.write_waveform_store(image, layout["recovery"][0] * 512)
@@ -43,8 +44,8 @@ def build(output: Path, *, boot_image: Path, rootfs_image: Path) -> None:
             with filesystem.open("wb") as image:
                 image.truncate(layout[name][1] * 512)
             subprocess.run([
-                str(bellatrix.find_tool("mke2fs")), "-q", "-t", "ext3",
+                str(find_tool("mke2fs")), "-q", "-t", "ext3",
                 "-F", "-L", label, str(filesystem),
             ], check=True)
-            bellatrix.write_partition(output, layout, name, filesystem)
+            write_partition(output, layout, name, filesystem)
     bellatrix.create_vfat_userstore(output, layout)

@@ -5,7 +5,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from . import bellatrix, bellatrix3, bellatrix_waveform, rootfs, scribe_waveform_partition
+from . import bellatrix, bellatrix3, bellatrix_waveform, gpt, rootfs, scribe_waveform_partition
+from .common import write_partition
 
 MIB = 1024**2
 ROOTFS_SIZES = {"prosecco": 1024 * MIB, "amaro": 1280 * MIB, "julep": 1536 * MIB}
@@ -42,15 +43,15 @@ def build(
     if size % 512:
         raise ValueError("AO5 disk must be sector-aligned")
 
-    layout = bellatrix.create_image(
+    layout = gpt.create_image(
         image, size, partitions=partitions(rootfs_size),
         namespace=NAMESPACES[board],
     )
-    bellatrix.write_partition(image, layout, "kernel", boot_image)
+    write_partition(image, layout, "kernel", boot_image)
     with tempfile.TemporaryDirectory(prefix=f".{board}-prepared-", dir=image.parent) as temporary:
         work = Path(temporary)
         rootfs.prepare_ao5(prepared_rootfs, board=board)
-        bellatrix.write_partition(image, layout, "rootfs", prepared_rootfs)
+        write_partition(image, layout, "rootfs", prepared_rootfs)
         waveform = bellatrix_waveform.write_waveform(
             work / "synthetic-waveform", product=board,
         )
@@ -59,7 +60,7 @@ def build(
             waveform_image, waveform, partition_start=layout["wfm"][0],
             volume_label="EINK WFM   ",
         )
-        bellatrix.write_partition(image, layout, "wfm", waveform_image)
+        write_partition(image, layout, "wfm", waveform_image)
     bellatrix3.initialize_persistent_filesystems(image, layout, original_rootfs)
     bellatrix.initialize_factory_data(image, layout)
     bellatrix.initialize_miscdata(image, layout)

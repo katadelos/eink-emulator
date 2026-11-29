@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
@@ -12,6 +11,7 @@ from functools import cache
 from pathlib import Path
 
 from ..ssh import ensure_login_key
+from .common import find_tool
 
 ROOT = Path(__file__).resolve().parents[2]
 OVERRIDES = ROOT / "guest-overrides"
@@ -33,18 +33,7 @@ BELLATRIX_FACTORY_FRESH_MARKER = "Bellatrix QEMU: skip absent factory_fresh seed
 
 @cache
 def find_debugfs() -> Path:
-    candidates = (
-        os.environ.get("DEBUGFS"),
-        shutil.which("debugfs"),
-        "/opt/homebrew/opt/e2fsprogs/sbin/debugfs",
-        "/usr/local/opt/e2fsprogs/sbin/debugfs",
-        "/usr/sbin/debugfs",
-        "/sbin/debugfs",
-    )
-    for candidate in candidates:
-        if candidate and os.access(candidate, os.X_OK):
-            return Path(candidate)
-    raise SystemExit("debugfs is required to prepare Kindle root filesystems")
+    return find_tool("debugfs")
 
 
 def run(image: Path, command: str, *, writable: bool = False, check: bool = True) -> None:

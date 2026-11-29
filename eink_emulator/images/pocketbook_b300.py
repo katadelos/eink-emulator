@@ -10,9 +10,9 @@ import uuid
 import zlib
 from pathlib import Path
 
-from . import rootfs
+from . import gpt, rootfs
 from .common import atomic_output
-from .forma import write_userstore
+from .fat import write_userstore
 from .pocketbook_firmware import SUNXI_FILES, validate_filesystems, validate_sunxi_boot
 from .pocketbook_b288 import (
     Board, FactoryMonitor, IOCPatch, factory_font_cache_seed, offline_factory_seed,
@@ -93,17 +93,7 @@ def write_partition_tables(disk, *, model: str) -> None:
                          type_id.bytes_le, uuid.uuid5(namespace, name).bytes_le,
                          start // 512, (start + size) // 512 - 1, 0,
                          name.encode("utf-16-le"))
-    for current, backup, entry_sector in ((1, sectors - 1, 2),
-                                          (sectors - 1, 1, sectors - 33)):
-        header = bytearray(512)
-        struct.pack_into("<8s4I4Q16sQ3I", header, 0, b"EFI PART", 0x10000, 92, 0, 0,
-                         current, backup, 34, sectors - 34, namespace.bytes_le,
-                         entry_sector, 128, 128, zlib.crc32(entries))
-        struct.pack_into("<I", header, 16, zlib.crc32(header[:92]))
-        disk.seek(entry_sector * 512)
-        disk.write(entries)
-        disk.seek(current * 512)
-        disk.write(header)
+    gpt.write_tables(disk, sectors, namespace, entries)
     table = bytearray(16 * 1024)
     struct.pack_into("<I8s4I", table, 4, 0x100, b"softw411", 4, 0, len(PARTITIONS), 0)
     for index, (name, _, start, size, _) in enumerate(PARTITIONS):

@@ -4,13 +4,12 @@ from __future__ import annotations
 import shutil
 import struct
 import subprocess
-import tempfile
 import zlib
 from pathlib import Path
 
-from . import bellatrix, bellatrix_waveform, rootfs
+from . import bellatrix_waveform, ntx_waveform, rootfs
 from .common import atomic_output
-from .forma import write_userstore
+from .fat import write_userstore
 
 DISK_SIZE = 2 * 1024**3
 USER_START = 1427456
@@ -97,26 +96,8 @@ def write_gpt(disk, region: bytes) -> None:
 
 def build_waveform_partition(output: Path) -> None:
     """Stock rcS mounts p8 at /data/init_bin; HWTCON reads wf_lut.gz."""
-    waveform = bellatrix_waveform.write_waveform(
-        output.parent / "synthetic-waveform", product="elipsa2e",
-    )
-    sectors = next(sectors for role, _, sectors in PARTITIONS if role == "waveform")
-    with output.open("wb") as image:
-        image.truncate(sectors * 512)
-    with tempfile.TemporaryDirectory(
-        prefix=".elipsa-waveform-", dir=output.parent,
-    ) as temporary:
-        seed = Path(temporary)
-        shutil.copyfile(waveform, seed / "wf_lut.gz")
-        subprocess.run([
-            bellatrix.find_tool("mke2fs"), "-q", "-F", "-t", "ext4",
-            "-O", "^metadata_csum,^orphan_file", "-d", str(seed), str(output),
-        ], check=True)
-    rootfs.run_many(output, [
-        "set_inode_field /wf_lut.gz uid 0",
-        "set_inode_field /wf_lut.gz gid 0",
-        "set_inode_field /wf_lut.gz mode 0100644",
-    ], writable=True)
+    sectors = next(count for role, _, count in PARTITIONS if role == "waveform")
+    ntx_waveform.write_partition(output, bellatrix_waveform.build_waveform("elipsa2e"), sectors * 512)
 
 
 def build(output: Path, artifacts: dict[str, Path], *, sideloaded: bool = False) -> None:
