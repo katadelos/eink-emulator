@@ -1,11 +1,42 @@
 <div align="center">
   <h1>eink-emulator</h1>
-  <img src="images/header.png" alt="E-ink emulator">
+  Run stock e-reader firmware in QEMU!
+  <img width="75%" src="images/header.png" alt="E-ink emulator">
 </div>
 
-Run e-reader firmware in QEMU to test homebrew across models and firmware
-versions. Each reader you create keeps its files and settings between boots.
-The project is independent of Amazon and Rakuten Kobo.
+`eink-emulator` is used as the development and testing environment for these projects:
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong><a href="https://github.com/katadelos/k2">k2</a></strong><br>
+      Install apps, update packages and manage KOReader on Kindle and Kobo.
+    </td>
+    <td width="50%" valign="top">
+      <strong><a href="https://github.com/katadelos/kppmods">kppmods</a></strong><br>
+      Mod the stock Kindle UI with React components and native plugins.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <strong><a href="https://github.com/katadelos/react-kindle">react-kindle</a></strong><br>
+      Build full React Native apps with the Kindle’s component toolkit.
+    </td>
+    <td valign="top">
+      <strong><a href="https://github.com/katadelos/kindle-epub">kindle-epub</a></strong><br>
+      Read DRM-free EPUBs in the stock Kindle reader.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <strong><a href="https://github.com/katadelos/ktrmnl">ktrmnl</a></strong><br>
+      Turn a Kindle or Kobo into a TRMNL dashboard.
+    </td>
+    <td valign="top">
+      <strong><a href="https://github.com/katadelos/supernet">supernet</a></strong><br>
+      Connect to a Kindle or Kobo over SSH using USB or Wi-Fi.
+    </td>
+  </tr>
+</table>
 
 ## Supported models
 
