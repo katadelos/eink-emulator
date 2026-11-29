@@ -1,10 +1,18 @@
 <div align="center">
   <h1>eink-emulator</h1>
-  Run stock e-reader firmware in QEMU!
+  <p>
+    <a href="docs/models.md#kindle"><img src="https://img.shields.io/badge/Kindle-25-34383D?style=flat-square&amp;labelColor=975811" alt="25 Kindle models"></a>
+    <a href="docs/models.md#kobo"><img src="https://img.shields.io/badge/Kobo-9-34383D?style=flat-square&amp;labelColor=AC3641" alt="9 Kobo models"></a>
+    <a href="docs/models.md#tolino"><img src="https://img.shields.io/badge/Tolino-4-34383D?style=flat-square&amp;labelColor=296499" alt="4 Tolino models"></a>
+    <a href="docs/models.md#pocketbook"><img src="https://img.shields.io/badge/PocketBook-24-34383D?style=flat-square&amp;labelColor=30704D" alt="24 PocketBook models"></a>
+    <a href="docs/models.md#remarkable"><img src="https://img.shields.io/badge/reMarkable-3-34383D?style=flat-square&amp;labelColor=695589" alt="3 reMarkable models"></a>
+    <a href="https://github.com/katadelos/eink-emulator/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/katadelos/eink-emulator?style=flat-square&amp;label=commits&amp;labelColor=50555A&amp;color=34383D" alt="Commits in the last month"></a>
+  </p>
+  <i>Run stock e-reader firmware in QEMU!</i>
   <img width="75%" src="images/header.png" alt="E-ink emulator">
 </div>
 
-`eink-emulator` is used as the development and testing environment for these projects:
+<p align="center"><code>eink-emulator</code> is used to develop and test these projects:</p>
 <table>
   <tr>
     <td width="50%" valign="top">
