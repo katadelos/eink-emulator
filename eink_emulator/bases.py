@@ -23,7 +23,7 @@ FAMILY_MODULES = {
                "mt8115", "oasis", "rex", "scribe_waveform", "scribe_waveform_partition", "tequila", "yoshi"},
     "kobo": {"elipsa2e", "forma", "kobo", "kobo_sd"},
     "pocketbook": {"pocketbook", "pocketbook_a13", "pocketbook_b288", "pocketbook_b300", "pocketbook_update",
-                   "pocketbook_firmware"},
+                   "pocketbook_firmware", "pocketbook_sunxi"},
     "remarkable": {"remarkable", "remarkablepp"},
     "tolino": {"tolino"},
 }

@@ -2,34 +2,20 @@
 
 from __future__ import annotations
 
-import shutil
 import struct
 import subprocess
-import tempfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import rootfs
 from .common import atomic_output
-from .fat import write_userstore
+from . import pocketbook_sunxi as sunxi
+from .pocketbook_sunxi import DISK_SIZE, MBR_PARTITIONS
 from .pocketbook_firmware import validate_filesystems
 from .pocketbook import build_waveform as waveform_header
-from .pocketbook_b288 import factory_font_cache_seed, partition_entry, write_bootfs
+from .pocketbook_b288 import factory_font_cache_seed
 
-MIB = 1024**2
-DISK_SIZE = 2 * 1024**3
-# The stock fstab and startup script require these DOS partition numbers.
-# Keep the same boot FAT geometry as the other Sunxi PocketBook images.
-PARTITIONS = (
-    ("boot", 2, 36 * MIB, 24 * MIB, 0x06),
-    ("env", 5, 61 * MIB, 1 * MIB, 0x83),
-    ("pbenv", 6, 65 * MIB, 15 * MIB, 0x83),
-    ("rootfs", 7, 81 * MIB, 47 * MIB, 0x83),
-    ("ebrmain", 8, 129 * MIB, 383 * MIB, 0x83),
-    ("secure", 9, 513 * MIB, 15 * MIB, 0x83),
-    ("UDISK", 1, 640 * MIB, DISK_SIZE - 640 * MIB, 0x0c),
-)
 IMPORT_FILES = {
     ord("k"): ("kernel", "Image"),
     ord("c"): ("recoveryfs", "updatefs"),
@@ -69,37 +55,13 @@ def validate_firmware(artifacts: dict[str, Path], *, model: str) -> None:
     if (len(head) != 8 or head[:4] != bytes.fromhex("453dcd28") or
             struct.unpack_from("<I", head, 4)[0] != recovery.stat().st_size):
         raise ValueError("PocketBook A13 recovery must be a complete cramfs image")
-    validate_filesystems(artifacts, root_size=PARTITIONS[3][3], app_size=PARTITIONS[4][3])
-
-
-def write_partition_tables(disk) -> None:
-    extended = 60 * MIB
-    end = PARTITIONS[5][2] + PARTITIONS[5][3]
-    mbr = bytearray(512)
-    for index, partition in enumerate((PARTITIONS[-1], PARTITIONS[0])):
-        _, _, start, size, kind = partition
-        mbr[446 + index * 16:462 + index * 16] = partition_entry(kind, start, size)
-    mbr[478:494] = partition_entry(0x0f, extended, end - extended)
-    mbr[510:] = b"\x55\xaa"
-    disk.seek(0)
-    disk.write(mbr)
-    logical = PARTITIONS[1:-1]
-    for index, (_, _, start, size, kind) in enumerate(logical):
-        ebr_start = start - MIB
-        ebr = bytearray(512)
-        ebr[446:462] = partition_entry(kind, start - ebr_start, size)
-        if index + 1 < len(logical):
-            next_start = logical[index + 1][2] - MIB
-            ebr[462:478] = partition_entry(0x0f, next_start - extended, end - next_start)
-        ebr[510:] = b"\x55\xaa"
-        disk.seek(ebr_start)
-        disk.write(ebr)
+    validate_filesystems(artifacts, root_size=MBR_PARTITIONS[3].size, app_size=MBR_PARTITIONS[4].size)
 
 
 def prepare_root(source: Path, output: Path, *, applications: Path) -> None:
-    rootfs.copy_source(source, output, maximum_size=PARTITIONS[3][3])
+    rootfs.copy_source(source, output, maximum_size=MBR_PARTITIONS[3].size)
     with output.open("r+b") as stream:
-        stream.truncate(PARTITIONS[3][3])
+        stream.truncate(MBR_PARTITIONS[3].size)
     subprocess.run([str(rootfs.find_debugfs().with_name("resize2fs")), str(output)],
                    check=True, stdout=subprocess.DEVNULL)
     font_cache = factory_font_cache_seed(applications)
@@ -174,39 +136,9 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     validate_firmware(artifacts, model=model)
     prepared = output.with_name("prepared-rootfs.img")
     prepare_root(artifacts["rootfs"], prepared, applications=artifacts["applications"])
-    secure = output.with_name("secure.img")
-    with secure.open("wb") as stream:
-        stream.truncate(PARTITIONS[5][3])
-    subprocess.run([str(rootfs.find_debugfs().with_name("mke2fs")), "-q", "-t", "ext2",
-                    "-F", "-O", "none,filetype,sparse_super", str(secure)], check=True)
-    with tempfile.TemporaryDirectory(prefix="pocketbook-a13-factory-") as temporary:
-        state = Path(temporary) / ".freezestatus"
-        state.write_bytes(struct.pack("<I", board.factory_state))
-        rootfs.run_many(secure, [
-            "mkdir /pbpk", "mkdir /runonce", "set_inode_field / uid 102",
-            "set_inode_field / gid 102", "set_inode_field / mode 040770",
-            "set_inode_field /pbpk uid 102", "set_inode_field /pbpk gid 102",
-            "set_inode_field /pbpk mode 040770",
-            "set_inode_field /runonce uid 102", "set_inode_field /runonce gid 102",
-            f'write "{state}" /.freezestatus',
-            "set_inode_field /.freezestatus uid 102",
-            "set_inode_field /.freezestatus gid 102",
-            "set_inode_field /.freezestatus mode 0100660",
-        ], writable=True)
-    files = {
-        b"UIMAGE     ": artifacts["kernel"].read_bytes(),
-        b"UPDATEFS   ": artifacts["recoveryfs"].read_bytes(),
-        b"HWCONFIG   ": struct.pack("<Q", (board.platform_index << 4) | 0x0a),
-        b"DEFAULT WBF": (artifacts["waveform"].read_bytes()
-                          if "waveform" in artifacts else build_waveform()),
-    }
+    waveform = artifacts["waveform"].read_bytes() if "waveform" in artifacts else build_waveform()
     with atomic_output(output) as staging, staging.open("w+b") as disk:
         disk.truncate(DISK_SIZE)
-        write_partition_tables(disk)
-        write_bootfs(disk, files)
-        for image, partition in ((prepared, 3), (artifacts["applications"], 4), (secure, 5)):
-            disk.seek(PARTITIONS[partition][2])
-            with image.open("rb") as source:
-                shutil.copyfileobj(source, disk)
-        write_userstore(disk, start=PARTITIONS[-1][2] // 512,
-                        end=DISK_SIZE // 512, label=b"PocketBook ")
+        sunxi.write_mbr(disk, MBR_PARTITIONS)
+        sunxi.write_bootfs(disk, artifacts, board.platform_index, waveform)
+        sunxi.write_data_partitions(disk, MBR_PARTITIONS, prepared, artifacts["applications"], board.factory_state)

@@ -2,36 +2,32 @@
 
 from __future__ import annotations
 
-import shutil
 import struct
 import subprocess
 import tempfile
 import uuid
-import zlib
 from pathlib import Path
 
 from . import gpt, rootfs
-from .common import atomic_output
-from .fat import write_userstore
+from .common import atomic_output, copy_sparse
+from . import pocketbook_sunxi as sunxi
+from .pocketbook_sunxi import DISK_SIZE, MIB
 from .pocketbook_firmware import SUNXI_FILES, validate_filesystems, validate_sunxi_boot
 from .pocketbook_b288 import (
     Board, FactoryMonitor, IOCPatch, factory_font_cache_seed, offline_factory_seed,
-    partition_entry, prepare_ioc_applications,
+    prepare_ioc_applications,
 )
 
-MIB = 1024**2
-DISK_SIZE = 2 * 1024**3
-LOGICAL_OFFSET = 20 * MIB
 # U-Boot mounts root at p4; rcS/fstab and the IOC require p1/p2/p3/p5/p6.
 # Unlike B288, the raw environment/IOC area occupies a single partition.
 # GPT reserves its final 33 sectors after the user volume.
 PARTITIONS = (
-    ("boot", 2, 36 * MIB, 24 * MIB, 0x83),
-    ("env", 3, 61 * MIB, 15 * MIB, 0x83),
-    ("rootfs", 4, 77 * MIB, 47 * MIB, 0x83),
-    ("ebrmain", 5, 125 * MIB, 511 * MIB, 0x83),
-    ("secure", 6, 637 * MIB, 15 * MIB, 0x83),
-    ("UDISK", 1, 768 * MIB, DISK_SIZE - 768 * MIB - 33 * 512, 0x0c),
+    sunxi.Partition("boot", 2, 36 * MIB, 24 * MIB, 0x83),
+    sunxi.Partition("env", 3, 61 * MIB, 15 * MIB, 0x83),
+    sunxi.Partition("rootfs", 4, 77 * MIB, 47 * MIB, 0x83),
+    sunxi.Partition("ebrmain", 5, 125 * MIB, 511 * MIB, 0x83),
+    sunxi.Partition("secure", 6, 637 * MIB, 15 * MIB, 0x83),
+    sunxi.Partition("UDISK", 1, 768 * MIB, DISK_SIZE - 768 * MIB - 33 * 512, 0x0c),
 )
 IMPORT_FILES = SUNXI_FILES
 BOARDS = {
@@ -73,14 +69,14 @@ FACTORY_MONITORS = {
 
 def validate_firmware(artifacts: dict[str, Path], *, model: str) -> None:
     validate_sunxi_boot(artifacts)
-    validate_filesystems(artifacts, root_size=PARTITIONS[2][3], app_size=PARTITIONS[3][3])
+    validate_filesystems(artifacts, root_size=PARTITIONS[2].size, app_size=PARTITIONS[3].size)
 
 
 def write_partition_tables(disk, *, model: str) -> None:
     """Write native GPT numbering and the bootloader's redundant Sunxi table."""
     sectors = DISK_SIZE // 512
     mbr = bytearray(512)
-    mbr[446:462] = partition_entry(0xee, 512, DISK_SIZE - 512)
+    mbr[446:462] = sunxi.partition_entry(0xee, 512, DISK_SIZE - 512)
     mbr[510:] = b"\x55\xaa"
     disk.seek(0)
     disk.write(mbr)
@@ -94,17 +90,7 @@ def write_partition_tables(disk, *, model: str) -> None:
                          start // 512, (start + size) // 512 - 1, 0,
                          name.encode("utf-16-le"))
     gpt.write_tables(disk, sectors, namespace, entries)
-    table = bytearray(16 * 1024)
-    struct.pack_into("<I8s4I", table, 4, 0x100, b"softw411", 4, 0, len(PARTITIONS), 0)
-    for index, (name, _, start, size, _) in enumerate(PARTITIONS):
-        struct.pack_into("<4I16s16s", table, 32 + index * 128, 0,
-                         (start - LOGICAL_OFFSET) // 512, 0, size // 512,
-                         b"DISK", name.encode())
-    for index in range(4):
-        struct.pack_into("<I", table, 20, index)
-        struct.pack_into("<I", table, 0, zlib.crc32(table[4:]))
-        disk.seek(LOGICAL_OFFSET + index * len(table))
-        disk.write(table)
+    sunxi.write_sunxi_table(disk, PARTITIONS)
 
 
 def era_monitor_layout_seed() -> str:
@@ -157,9 +143,9 @@ def era_monitor_layout_seed() -> str:
 
 
 def prepare_root(source: Path, output: Path, board: Board, *, applications: Path) -> None:
-    rootfs.copy_source(source, output, maximum_size=PARTITIONS[2][3])
+    rootfs.copy_source(source, output, maximum_size=PARTITIONS[2].size)
     with output.open("r+b") as stream:
-        stream.truncate(PARTITIONS[2][3])
+        stream.truncate(PARTITIONS[2].size)
     subprocess.run([str(rootfs.find_debugfs().with_name("resize2fs")), str(output)],
                    check=True, stdout=subprocess.DEVNULL)
     font_cache = factory_font_cache_seed(applications)
@@ -204,7 +190,7 @@ def prepare_boot(output: Path, artifacts: dict[str, Path], board: Board) -> None
     # The original U-Boot uses ext4load mmc 2:2, including for recovery.
     # Its ext reader accepts this ext2 volume without a journal or modern features.
     with output.open("wb") as stream:
-        stream.truncate(PARTITIONS[0][3])
+        stream.truncate(PARTITIONS[0].size)
     subprocess.run([str(rootfs.find_debugfs().with_name("mke2fs")), "-q", "-t", "ext2",
                     "-F", "-L", "BOOT", "-O", "none,filetype,sparse_super", str(output)],
                    check=True)
@@ -259,39 +245,12 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     prepare_root(artifacts["rootfs"], prepared, board, applications=artifacts["applications"])
     applications = output.with_name("prepared-applications.img")
     prepare_ioc_applications(artifacts["applications"], applications, model=model,
-                             patch=IOC_PATCHES[model], maximum_size=PARTITIONS[3][3])
+                             patch=IOC_PATCHES[model], maximum_size=PARTITIONS[3].size)
     boot = output.with_name("boot.img")
     prepare_boot(boot, artifacts, board)
-    secure = output.with_name("secure.img")
-    with secure.open("wb") as stream:
-        stream.truncate(PARTITIONS[4][3])
-    subprocess.run([str(rootfs.find_debugfs().with_name("mke2fs")), "-q", "-t", "ext2",
-                    "-F", "-O", "none,filetype,sparse_super", str(secure)], check=True)
-    with tempfile.TemporaryDirectory(prefix="pocketbook-b300-factory-") as temporary:
-        state = Path(temporary) / ".freezestatus"
-        state.write_bytes(struct.pack("<I", board.factory_state))
-        rootfs.run_many(secure, [
-            "mkdir /pbpk", "mkdir /runonce", "set_inode_field / uid 102",
-            "set_inode_field / gid 102", "set_inode_field / mode 040770",
-            "set_inode_field /pbpk uid 102", "set_inode_field /pbpk gid 102",
-            "set_inode_field /pbpk mode 040770",
-            "set_inode_field /runonce uid 102", "set_inode_field /runonce gid 102",
-            f'write "{state}" /.freezestatus',
-            "set_inode_field /.freezestatus uid 102",
-            "set_inode_field /.freezestatus gid 102",
-            "set_inode_field /.freezestatus mode 0100660",
-        ], writable=True)
     with atomic_output(output) as staging, staging.open("w+b") as disk:
         disk.truncate(DISK_SIZE)
         write_partition_tables(disk, model=model)
-        package = artifacts["bootloader"].read_bytes()
-        for sector in (24576, 32800):
-            disk.seek(sector * 512)
-            disk.write(package)
-        for image, index in ((boot, 0), (prepared, 2), (applications, 3), (secure, 4)):
-            disk.seek(PARTITIONS[index][2])
-            with image.open("rb") as source:
-                shutil.copyfileobj(source, disk)
-        write_userstore(disk, start=PARTITIONS[-1][2] // 512,
-                         end=(PARTITIONS[-1][2] + PARTITIONS[-1][3]) // 512,
-                         label=b"PocketBook ")
+        sunxi.write_bootloader(disk, artifacts["bootloader"])
+        copy_sparse(boot, disk, PARTITIONS[0].start)
+        sunxi.write_data_partitions(disk, PARTITIONS, prepared, applications, board.factory_state)

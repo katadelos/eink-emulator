@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import re
 import shlex
-import shutil
 import struct
 import subprocess
 import tarfile
@@ -16,25 +15,14 @@ from pathlib import Path
 
 from . import rootfs
 from .common import atomic_output
-from .fat import write_userstore
+from . import pocketbook_sunxi as sunxi
+from .pocketbook_sunxi import DISK_SIZE, MBR_PARTITIONS, MIB
 from .pocketbook_firmware import SUNXI_FILES, validate_filesystems, validate_sunxi_boot
 from .pocketbook import build_waveform as neutral_waveform_header
 
 IMPORT_FILES = SUNXI_FILES
-MIB = 1024**2
-DISK_SIZE = 2 * 1024**3
-LOGICAL_OFFSET = 20 * MIB
-# Sunxi's table orders boot first and user storage last. DOS numbering is
-# fixed by the vendor kernel, init scripts and /usr/dev.tar.
-PARTITIONS = (
-    ("boot", 2, 36 * MIB, 24 * MIB, 0x06),
-    ("env", 5, 61 * MIB, 1 * MIB, 0x83),
-    ("pbenv", 6, 65 * MIB, 15 * MIB, 0x83),
-    ("rootfs", 7, 81 * MIB, 47 * MIB, 0x83),
-    ("ebrmain", 8, 129 * MIB, 383 * MIB, 0x83),
-    ("secure", 9, 513 * MIB, 15 * MIB, 0x83),
-    ("UDISK", 1, 640 * MIB, DISK_SIZE - 640 * MIB, 0x0c),
-)
+
+
 @dataclass(frozen=True)
 class Board:
     update_model: bytes
@@ -175,104 +163,22 @@ FACTORY_MONITORS = {
 }
 
 
-def board_partitions(board: Board) -> tuple[tuple[str, int, int, int, int], ...]:
+def board_partitions(board: Board) -> tuple[sunxi.Partition, ...]:
     if not board.large_applications:
-        return PARTITIONS
+        return MBR_PARTITIONS
     # Current updates contain a roughly 500 MiB applications filesystem.
     # Keep vendor partition numbering and the boot/root offsets unchanged.
-    return PARTITIONS[:4] + (
-        ("ebrmain", 8, 129 * MIB, 511 * MIB, 0x83),
-        ("secure", 9, 641 * MIB, 15 * MIB, 0x83),
-        ("UDISK", 1, 768 * MIB, DISK_SIZE - 768 * MIB, 0x0c),
+    return MBR_PARTITIONS[:4] + (
+        sunxi.Partition("ebrmain", 8, 129 * MIB, 511 * MIB, 0x83),
+        sunxi.Partition("secure", 9, 641 * MIB, 15 * MIB, 0x83),
+        sunxi.Partition("UDISK", 1, 768 * MIB, DISK_SIZE - 768 * MIB, 0x0c),
     )
 
 
 def validate_firmware(artifacts: dict[str, Path], *, model: str) -> None:
     partitions = board_partitions(BOARDS[model])
     validate_sunxi_boot(artifacts)
-    validate_filesystems(artifacts, root_size=partitions[3][3], app_size=partitions[4][3])
-
-
-def write_bootfs(disk, files: dict[bytes, bytes]) -> None:
-    """Write the vendor's 24 MiB FAT16 boot volume, using 8.3 file names."""
-    start, size = PARTITIONS[0][2:4]
-    sectors, spc, fat_sectors, root_entries = size // 512, 4, 48, 512
-    boot = bytearray(512)
-    boot[:11] = b"\xeb\x3c\x90MSDOS5.0"
-    struct.pack_into("<HBHBHHBHHHII", boot, 11, 512, spc, 1, 2, root_entries,
-                     sectors, 0xf8, fat_sectors, 63, 255, start // 512, 0)
-    boot[36:39] = b"\x80\0\x29"
-    struct.pack_into("<I", boot, 39, 0x50423734)
-    boot[43:54] = b"BOOT       "
-    boot[54:62] = b"FAT16   "
-    boot[510:] = b"\x55\xaa"
-    disk.seek(start)
-    disk.write(boot)
-    fat = bytearray(fat_sectors * 512)
-    struct.pack_into("<HH", fat, 0, 0xfff8, 0xffff)
-    directory = bytearray(root_entries * 32)
-    data_offset = start + (1 + 2 * fat_sectors) * 512 + len(directory)
-    cluster = 2
-    for index, (name, data) in enumerate(files.items()):
-        if len(name) != 11 or index >= root_entries:
-            raise ValueError("Invalid boot volume file name")
-        count = (len(data) + spc * 512 - 1) // (spc * 512)
-        if data_offset + (cluster - 2 + count) * spc * 512 > start + size:
-            raise ValueError("PocketBook B288 boot files exceed the FAT volume")
-        for c in range(cluster, cluster + count):
-            struct.pack_into("<H", fat, c * 2, c + 1 if c + 1 < cluster + count else 0xffff)
-        entry = index * 32
-        directory[entry:entry + 11] = name
-        directory[entry + 11] = 0x20
-        struct.pack_into("<HI", directory, entry + 26, cluster, len(data))
-        disk.seek(data_offset + (cluster - 2) * spc * 512)
-        disk.write(data)
-        cluster += count
-    for copy in range(2):
-        disk.seek(start + (1 + copy * fat_sectors) * 512)
-        disk.write(fat)
-    disk.seek(start + (1 + 2 * fat_sectors) * 512)
-    disk.write(directory)
-
-
-def partition_entry(kind: int, start: int, size: int) -> bytes:
-    return struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", kind,
-                       b"\xfe\xff\xff", start // 512, size // 512)
-
-
-def write_partition_tables(disk, partitions: tuple[tuple[str, int, int, int, int], ...]) -> None:
-    extended = 60 * MIB
-    end = partitions[5][2] + partitions[5][3]
-    mbr = bytearray(512)
-    for index in (0, 1):
-        _, _, start, size, kind = partitions[-1 if index == 0 else 0]
-        mbr[446 + index * 16:462 + index * 16] = partition_entry(kind, start, size)
-    mbr[478:494] = partition_entry(0x0f, extended, end - extended)
-    mbr[510:] = b"\x55\xaa"
-    disk.seek(0)
-    disk.write(mbr)
-    logical = partitions[1:-1]
-    for i, (_, _, start, size, kind) in enumerate(logical):
-        ebr_start = start - MIB
-        ebr = bytearray(512)
-        ebr[446:462] = partition_entry(kind, MIB, size)
-        if i + 1 < len(logical):
-            following = logical[i + 1][2] - MIB
-            ebr[462:478] = partition_entry(0x0f, following - extended, end - following)
-        ebr[510:] = b"\x55\xaa"
-        disk.seek(ebr_start)
-        disk.write(ebr)
-    table = bytearray(16 * 1024)
-    struct.pack_into("<I8s4I", table, 4, 0x100, b"softw411", 4, 0, len(partitions), 0)
-    for i, (name, _, start, size, _) in enumerate(partitions):
-        struct.pack_into("<4I16s16s", table, 32 + i * 128, 0,
-                         (start - LOGICAL_OFFSET) // 512, 0, size // 512,
-                         b"DISK", name.encode())
-    for i in range(4):
-        struct.pack_into("<I", table, 20, i)
-        struct.pack_into("<I", table, 0, zlib.crc32(table[4:]))
-        disk.seek(LOGICAL_OFFSET + i * len(table))
-        disk.write(table)
+    validate_filesystems(artifacts, root_size=partitions[3].size, app_size=partitions[4].size)
 
 
 def factory_font_cache_seed(applications: Path) -> str:
@@ -409,10 +315,10 @@ def offline_factory_seed(board: Board, *, monitor: FactoryMonitor | None = None,
 
 
 def prepare_root(source: Path, output: Path, board: Board, *, applications: Path) -> None:
-    rootfs.copy_source(source, output, maximum_size=PARTITIONS[3][3])
+    rootfs.copy_source(source, output, maximum_size=MBR_PARTITIONS[3].size)
     # The update's compact root has no spare inodes for the updater's tp link.
     with output.open("r+b") as stream:
-        stream.truncate(PARTITIONS[3][3])
+        stream.truncate(MBR_PARTITIONS[3].size)
     subprocess.run([str(rootfs.find_debugfs().with_name("resize2fs")), str(output)],
                     check=True, stdout=subprocess.DEVNULL)
     # The factory archive links these fonts into /ebrmain, but FAT cannot store
@@ -553,53 +459,12 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     if model in IOC_PATCHES:
         applications = output.with_name("prepared-applications.img")
         prepare_ioc_applications(artifacts["applications"], applications, model=model,
-                                 patch=IOC_PATCHES[model], maximum_size=partitions[4][3])
-    secure = output.with_name("secure.img")
-    with secure.open("wb") as stream:
-        stream.truncate(partitions[5][3])
-    subprocess.run([str(rootfs.find_debugfs().with_name("mke2fs")), "-q", "-t", "ext2",
-                    "-F", "-O", "none,filetype,sparse_super", str(secure)], check=True)
-    secure_commands = [
-        "mkdir /pbpk", "mkdir /runonce", "set_inode_field / uid 102",
-        "set_inode_field / gid 102", "set_inode_field / mode 040770",
-        "set_inode_field /pbpk uid 102", "set_inode_field /pbpk gid 102",
-        "set_inode_field /pbpk mode 040770",
-        "set_inode_field /runonce uid 102", "set_inode_field /runonce gid 102",
-    ]
-    # The monitor's callback state includes the eMMC CID. Prepared IOC
-    # responses return twelve ASCII zeroes; other profiles return an empty serial.
-    # OTA packages omit this provisioned secure-partition file.
-    with tempfile.TemporaryDirectory(prefix="pocketbook-b288-factory-") as temporary:
-        files = {".freezestatus": struct.pack("<I", board.factory_state)}
-        for name, contents in files.items():
-            host_file = Path(temporary) / name
-            host_file.write_bytes(contents)
-            secure_commands.extend([
-                f'write "{host_file}" /{name}',
-                f"set_inode_field /{name} uid 102",
-                f"set_inode_field /{name} gid 102",
-                f"set_inode_field /{name} mode 0100660",
-            ])
-        rootfs.run_many(secure, secure_commands, writable=True)
+                                 patch=IOC_PATCHES[model], maximum_size=partitions[4].size)
+    waveform = artifacts["waveform"].read_bytes() if "waveform" in artifacts else build_waveform(board.waveform_name)
     with atomic_output(output) as staging, staging.open("w+b") as disk:
         disk.truncate(DISK_SIZE)
-        write_partition_tables(disk, partitions)
-        package = artifacts["bootloader"].read_bytes()
-        for sector in (24576, 32800):
-            disk.seek(sector * 512)
-            disk.write(package)
-        files = {
-            b"UIMAGE     ": artifacts["kernel"].read_bytes(),
-            b"UPDATEFS   ": artifacts["recoveryfs"].read_bytes(),
-            # Select the board's entry in the vendor hwlib platform table.
-            b"HWCONFIG   ": struct.pack("<Q", (board.platform_index << 4) | 0x0a),
-            b"DEFAULT WBF": (artifacts["waveform"].read_bytes()
-                              if "waveform" in artifacts else build_waveform(board.waveform_name)),
-        }
-        write_bootfs(disk, files)
-        for image, part in ((prepared, 3), (applications, 4), (secure, 5)):
-            disk.seek(partitions[part][2])
-            with image.open("rb") as source:
-                shutil.copyfileobj(source, disk)
-        write_userstore(disk, start=partitions[-1][2] // 512,
-                         end=DISK_SIZE // 512, label=b"PocketBook ")
+        sunxi.write_mbr(disk, partitions)
+        sunxi.write_sunxi_table(disk, partitions)
+        sunxi.write_bootloader(disk, artifacts["bootloader"])
+        sunxi.write_bootfs(disk, artifacts, board.platform_index, waveform)
+        sunxi.write_data_partitions(disk, partitions, prepared, applications, board.factory_state)
