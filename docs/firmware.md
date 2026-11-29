@@ -1,7 +1,8 @@
 # Firmware
 
 Supply firmware from your device or a recovery package for your model.
-`./eink firmware` lists the required paths and checks which files are present.
+`./eink firmware` lists the required paths, checks which files are present
+and shows previously downloaded firmware versions.
 Firmware is not distributed with the repository; imported files are ignored
 by Git.
 
@@ -14,14 +15,16 @@ Kindles use the version list and checksums published by
 
 ```sh
 ./eink versions --model kindle-paperwhite-6
-./eink create pw12-5186 --model kindle-paperwhite-6 --profile production --firmware 5.18.6
+./eink create pw6-5186 --model kindle-paperwhite-6 --profile production --firmware 5.18.6
+./eink create pw6-latest --model kindle-paperwhite-6 --profile production --firmware latest
+./eink list
 ```
 
-`--firmware VERSION` downloads and imports the release if it is not already
-present, then pins the new machine to it; `run` uses that version's boot
-files. `--firmware latest` selects the newest listed release. Different
-machines may use different versions. Without `--firmware`, `create` uses the
-manually supplied files in `firmware/MODEL/` as before.
+`--firmware VERSION` downloads and imports the release on first use. Later
+instances can reuse that version offline. `latest` selects the newest listed
+release at creation. Each instance stays on its selected version, which
+appears in the `FIRMWARE` column of `./eink list`. Omit `--firmware` to use
+files you have supplied in `firmware/MODEL/`.
 
 To fetch a release without creating a machine:
 
@@ -33,8 +36,7 @@ Kindle downloads are verified against FTVDB's MD5 checksum and imported with
 KindleTool into `firmware/versions/MODEL/VERSION/`. Interrupted or stalled
 transfers resume where they stopped, both within a run and on the next run.
 The package is cached in `build/downloads/` until the import succeeds, so a
-failed import does not download it again. Downloads are available for every
-Kindle in the import table below.
+failed import does not download it again.
 
 The four Tolino models download from Kobo's firmware CDN. Kobo's update
 service publishes no version history or checksums, so the supported release,
@@ -64,7 +66,9 @@ patched file no longer matches.
 
 ## Import a recovery package
 
-With the [host requirements](../README.md#host-requirements) installed, run:
+Kindles with downloadable firmware also accept a full recovery package
+you already have. Install the [host requirements](../README.md#host-requirements)
+and use the matching ID from the [model catalogue](models.md).
 
 ```sh
 ./eink import /path/to/update.bin --model kindle-scribe-1
@@ -74,78 +78,13 @@ The importer extracts the package, decompresses the rootfs and installs the
 files under `firmware/MODEL/`. It refuses to overwrite an existing model
 directory. Use a package for the selected device.
 
-Import is available for these models:
-
-| Device | Model ID |
-| --- | --- |
-| Basic 2014 | `kindle-basic-2014` |
-| Basic 2016 | `kindle-basic-2016` |
-| Basic 2022 | `kindle-basic-2022` |
-| Basic 2024 | `kindle-basic-2024` |
-| [Basic 2026](kt7.md) | `kindle-basic-2026` |
-| [Colorsoft](colorsoft.md) | `kindle-colorsoft` |
-| [Colorsoft 2](colorsoft-2.md) | `kindle-colorsoft-2` |
-| Voyage | `kindle-voyage` |
-| [Oasis 1 and 2](oasis.md) | `kindle-oasis-1`, `kindle-oasis-2` |
-| [Oasis 3](koa3.md) | `kindle-oasis-3` |
-| [Basic 4 (2019)](kt4.md) | `kindle-kt4` |
-| Paperwhite 2, 3 and 4 | `kindle-paperwhite-2`, `kindle-paperwhite-3`, `kindle-paperwhite-4` |
-| [Paperwhite 5](paperwhite-5.md) | `kindle-paperwhite-5` |
-| [Paperwhite 6](paperwhite-6.md) | `kindle-paperwhite-6` |
-| [Paperwhite 7](paperwhite-7.md) | `kindle-paperwhite-7` |
-| [Scribe 1](scribe-1.md) | `kindle-scribe-1` |
-| [Scribe 2](scribe-2.md) | `kindle-scribe-2` |
-| [Scribe 3](scribe-3.md) | `kindle-scribe-3` |
-| [Scribe Colorsoft](scribe-colorsoft.md) | `kindle-scribe-colorsoft` |
-| [PocketBook 360 Plus New](pocketbook-512.md) | `pocketbook-512` |
-| [PocketBook Basic 611](pocketbook-611.md) | `pocketbook-611` |
-| [PocketBook Basic 613](pocketbook-613.md) | `pocketbook-613` |
-| [PocketBook Touch 622](pocketbook-622.md) | `pocketbook-622` |
-| [PocketBook Touch Lux 623](pocketbook-623.md) | `pocketbook-623` |
-| [PocketBook Ultra 650](pocketbook-650.md) | `pocketbook-650` |
-| [PocketBook Basic Lux 4](pocketbook-618.md) | `pocketbook-618` |
-| [PocketBook Verse Lite](pocketbook-619.md) | `pocketbook-619` |
-| [PocketBook Touch Lux 4](pocketbook-627.md) | `pocketbook-627` |
-| [PocketBook Touch Lux 5](pocketbook-628.md) | `pocketbook-628` |
-| [PocketBook Verse](pocketbook-629.md) | `pocketbook-629` |
-| [PocketBook Touch HD 3](pocketbook-632.md) | `pocketbook-632` |
-| [PocketBook Color](pocketbook-633.md) | `pocketbook-633` |
-| [PocketBook Verse Pro](pocketbook-634.md) | `pocketbook-634` |
-| [PocketBook Verse Pro Color](pocketbook-634k3.md) | `pocketbook-634k3` |
-| [PocketBook Era](pocketbook-700.md) | `pocketbook-700` |
-| [PocketBook Era Color](pocketbook-700k3.md) | `pocketbook-700k3` |
-| [PocketBook InkPad 3](pocketbook-740.md) | `pocketbook-740` |
-| [PocketBook InkPad 3 Pro](pocketbook-740-2.md) | `pocketbook-740-2` |
-| [PocketBook InkPad Color](pocketbook-741.md) | `pocketbook-741` |
-| [PocketBook InkPad Color 3](pocketbook-743k3.md) | `pocketbook-743k3` |
-| [PocketBook InkPad Lite](pocketbook-970.md) | `pocketbook-970` |
-| [PocketBook InkPad X](pocketbook-1040.md) | `pocketbook-1040` |
-| [PocketBook Color Lux 801](pocketbook-801.md) | `pocketbook-801` |
-| [reMarkable 1](remarkable-1.md) | `remarkable-1` |
-| [reMarkable 2](remarkable-2.md) | `remarkable-2` |
-| [reMarkable Paper Pro](remarkable-paper-pro.md) | `remarkable-paper-pro` |
-
 [Tolino Vision Color](tolino-vision-color.md) and
 [Shine 5 / Shine Color](tolino-shine.md) accept an update tar archive, Kobo's
 zip-wrapped update or an extracted update directory through the same `import`
 command. Their zstd-compressed components require `zstd` on the host;
 KindleTool is not used.
 
-[PocketBook 360 Plus New](pocketbook-512.md),
-[Basic 611](pocketbook-611.md), [Basic 613](pocketbook-613.md),
-[Touch 622](pocketbook-622.md),
-[Touch Lux 623](pocketbook-623.md), [Ultra 650](pocketbook-650.md),
-[Basic Lux 4](pocketbook-618.md), [Verse Lite](pocketbook-619.md),
-[Touch Lux 4](pocketbook-627.md),
-[Touch Lux 5](pocketbook-628.md), [Verse](pocketbook-629.md),
-[Touch HD 3](pocketbook-632.md), [Color](pocketbook-633.md),
-[Verse Pro](pocketbook-634.md), [Era](pocketbook-700.md),
-[Verse Pro Color](pocketbook-634k3.md), [Era Color](pocketbook-700k3.md),
-[InkPad 3](pocketbook-740.md), [InkPad 3 Pro](pocketbook-740-2.md),
-[InkPad Color](pocketbook-741.md), [InkPad Lite](pocketbook-970.md),
-[InkPad Color 3](pocketbook-743k3.md),
-[InkPad X](pocketbook-1040.md) and
-[Color Lux 801](pocketbook-801.md) accept their
+All [supported PocketBook models](models.md#pocketbook) accept their
 official update ZIP or the extracted `SWUPDATE.BIN`. The importer checks the
 selected PocketBook model and extracts the original kernel, root and application
 filesystems, plus the bootloader when included in the update. Touch Lux 4 (627)

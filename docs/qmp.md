@@ -36,6 +36,24 @@ attach to its console. QMP sockets are removed before a new listener starts.
 Serial sockets are left in place because they can be active without QMP.
 Remove a stale serial socket only after its QEMU process exits.
 
+## Take a screenshot
+
+With the serial console in the launching terminal, press `Ctrl+A`, then `c`
+to switch to the QEMU monitor. Save the display to a PNG on the host.
+
+```text
+(qemu) screendump /tmp/eink-screen.png -f png
+```
+
+Press `Ctrl+A`, then `c` again to return to serial.
+
+If you launched with `--qmp-socket`, you can also capture the display from a
+second terminal. This works with `--serial-socket` and headless runs.
+
+```sh
+python3 scripts/eink-qmp.py --machine NAME screendump /tmp/eink-screen.png
+```
+
 ## Common commands
 
 Use `python3 scripts/eink-qmp.py --machine NAME` followed by a command:
@@ -57,10 +75,9 @@ Memory addresses are virtual unless `--physical` is set for `memory` or
 `dump`. `map` pauses the guest during translation and restores its prior
 run state. For related manual reads, use `stop`, collect the data, then `cont`.
 
-For example, capture a screenshot or pass arguments to a QMP command:
+To enable a trace event, pass its arguments to QMP.
 
 ```sh
-python3 scripts/eink-qmp.py --machine NAME screendump /tmp/eink.png
 python3 scripts/eink-qmp.py --machine NAME qmp trace-event-set-state \
   --arguments '{"name":"mt8113_gce_*","enable":true}'
 ```
