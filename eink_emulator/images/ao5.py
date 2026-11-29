@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from . import bellatrix, bellatrix3, bellatrix_waveform, gpt, rootfs, scribe_waveform_partition
 from .common import write_partition
@@ -28,30 +29,24 @@ def partitions(rootfs_size: int) -> list[tuple[str, int]]:
     ]
 
 
-def build(
-    image: Path, *, board: str, boot_image: Path, original_rootfs: Path, prepared_rootfs: Path,
-    size: int = 8 * 1024**3,
-) -> None:
+def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+    board = definition["machine_properties"]["board"]
+    original_rootfs = artifacts["rootfs"]
     if board not in ROOTFS_SIZES:
         raise ValueError(f"unsupported board: {board}")
     rootfs_size = ROOTFS_SIZES[board]
-    for payload in (boot_image, original_rootfs):
-        if not payload.is_file():
-            raise ValueError(f"missing {board} firmware: {payload}")
     if original_rootfs.stat().st_size != rootfs_size:
         raise ValueError(f"{board} requires the original {rootfs_size // MIB} MiB rootfs image")
-    if size % 512:
-        raise ValueError("AO5 disk must be sector-aligned")
 
     layout = gpt.create_image(
-        image, size, partitions=partitions(rootfs_size),
+        image, 8 * 1024**3, partitions=partitions(rootfs_size),
         namespace=NAMESPACES[board],
     )
-    write_partition(image, layout, "kernel", boot_image)
+    write_partition(image, layout, "kernel", artifacts["boot_image"])
     with tempfile.TemporaryDirectory(prefix=f".{board}-prepared-", dir=image.parent) as temporary:
         work = Path(temporary)
-        rootfs.prepare_ao5(prepared_rootfs, board=board)
-        write_partition(image, layout, "rootfs", prepared_rootfs)
+        rootfs.prepare_ao5(prepared, board=board)
+        write_partition(image, layout, "rootfs", prepared)
         waveform = bellatrix_waveform.write_waveform(
             work / "synthetic-waveform", product=board,
         )

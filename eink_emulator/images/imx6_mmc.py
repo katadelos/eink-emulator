@@ -2,66 +2,30 @@
 """Build legacy i.MX6 Kindle eMMC user-area images."""
 
 import gzip
-import math
-import shutil
 import struct
 import subprocess
 import tempfile
 import zlib
-from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+from . import rootfs
+from .common import copy_sparse, find_tool
+from .fat import write_fat32_headers
 
 SECTOR_SIZE = 512
-USER_AREA_OFFSET = 0
 KERNEL_OFFSET = 0x41000
 DIAGS_KERNEL_OFFSET = 0xE41000
-PARTITION_LAYOUTS = {
-    # Duet retains the stock system offsets, with a 2 GiB virtual eMMC.
-    "duet": (
-        (65536, 921600, 0x83, True),
-        (987136, 131072, 0x83, False),
-        (1118208, 131072, 0x83, False),
-        (1249280, 2945024, 0x0B, False),
-    ),
-    "wario": (
-    (65536, 921600, 0x83, True),
-    (987136, 131072, 0x83, False),
-    (1118208, 131072, 0x83, False),
-    (1249280, 6385664, 0x0B, False),
-    ),
-    "pinot": (
-        (65536, 716800, 0x83, True),
-        (782336, 131072, 0x83, False),
-        (913408, 131072, 0x83, False),
-        (1044480, 6688768, 0x0B, False),
-    ),
-    # Heisenberg is a distinct platform. Its stock bootloader retains the
-    # compatible four-partition user-area contract used by these primitives.
-    "heisenberg": (
-        (65536, 921600, 0x83, True),
-        (987136, 131072, 0x83, False),
-        (1118208, 131072, 0x83, False),
-        (1249280, 6385664, 0x0B, False),
-    ),
+# Rootfs, userstore and whole-disk lengths in sectors. Wario and Heisenberg
+# leave 48 MiB unpartitioned after the userstore.
+LAYOUTS = {
+    "oasis-duet": (921600, 2945024, 4194304),
+    "wario": (921600, 6385664, 7733248),
+    "heisenberg": (921600, 6385664, 7733248),
+    "pinot": (716800, 6688768, 7733248),
 }
-USER_AREA_SECTORS = 7733248
-EXT_MAGIC_OFFSET = 1024 + 0x38
 WAVEFORM_STORE_OFFSET = 0x1C41000
 WAVEFORM_STORE_SIZE = 3836 * 1024
-
-
-def align_up(value: int, alignment: int) -> int:
-    return (value + alignment - 1) // alignment * alignment
-
-
-def copy_stream(source, target) -> int:
-    copied = 0
-    while True:
-        chunk = source.read(1024 * 1024)
-        if not chunk:
-            return copied
-        target.write(chunk)
-        copied += len(chunk)
 
 
 def make_mbr(partitions) -> bytes:
@@ -83,12 +47,6 @@ def make_mbr(partitions) -> bytes:
 
 
 def write_blank_local_partition(disk, output_offset: int) -> None:
-    mke2fs = shutil.which("mke2fs") or "/opt/homebrew/opt/e2fsprogs/sbin/mke2fs"
-    tune2fs = shutil.which("tune2fs") or "/opt/homebrew/opt/e2fsprogs/sbin/tune2fs"
-    if not Path(mke2fs).is_file():
-        raise SystemExit("mke2fs is required to create the blank p3 local-data filesystem")
-    if not Path(tune2fs).is_file():
-        raise SystemExit("tune2fs is required to create the blank p3 local-data filesystem")
     with tempfile.NamedTemporaryFile(prefix="wario-local-", suffix=".img") as image:
         image.truncate(64 * 1024 * 1024)
         image.flush()
@@ -96,97 +54,22 @@ def write_blank_local_partition(disk, output_offset: int) -> None:
         #   mkfs.ext3 -F -L LocalVars $local
         #   tune2fs -c 0 -i 0 $local
         subprocess.run(
-            [mke2fs, "-q", "-t", "ext3", "-F", "-L", "LocalVars",
+            [find_tool("mke2fs"), "-q", "-t", "ext3", "-F", "-L", "LocalVars",
              image.name],
             check=True,
         )
         subprocess.run(
-            [tune2fs, "-c", "0", "-i", "0", image.name],
+            [find_tool("tune2fs"), "-c", "0", "-i", "0", image.name],
             stdout=subprocess.DEVNULL,
             check=True,
         )
-        image.seek(0)
-        disk.seek(output_offset)
-        copy_stream(image, disk)
+        copy_sparse(Path(image.name), disk, output_offset)
 
 
-def write_local_partition(disk, output_offset: int,
-                          local_partition: Path | None) -> None:
-    if not local_partition:
-        write_blank_local_partition(disk, output_offset)
-        return
-
-    disk.seek(output_offset)
-    with local_partition.open("rb") as source:
-        copy_stream(source, disk)
-
-
-@dataclass
-class FatNode:
-    name: str
-    source: Path | None = None
-    children: list["FatNode"] = field(default_factory=list)
-    first_cluster: int = 0
-    clusters: list[int] = field(default_factory=list)
-
-    @property
-    def is_dir(self) -> bool:
-        return self.source is None
-
-    @property
-    def size(self) -> int:
-        return 0 if self.source is None else self.source.stat().st_size
-
-
-def build_fat_tree(source: Path) -> FatNode:
-    """Build a deterministic tree, omitting host metadata from the image."""
-    root = FatNode("")
-
-    def add_directory(parent: FatNode, directory: Path) -> None:
-        for path in sorted(directory.iterdir(), key=lambda item: item.name):
-            if path.name == ".DS_Store":
-                continue
-            node = FatNode(path.name, None if path.is_dir() else path)
-            parent.children.append(node)
-            if path.is_dir():
-                add_directory(node, path)
-
-    payload_root = FatNode(source.name)
-    root.children.append(payload_root)
-    add_directory(payload_root, source)
-
-    # install.sh creates this before copying the package to the userstore.
-    etc = next((node for node in payload_root.children if node.name == "etc"), None)
-    if etc:
-        config = next((node for node in etc.children if node.name == "config"), None)
-        if config:
-            etc.children.append(FatNode("config.default", config.source))
-            etc.children.sort(key=lambda node: node.name)
-    return root
-
-
-def iter_fat_nodes(root: FatNode):
-    yield root
-    for child in root.children:
-        yield from iter_fat_nodes(child)
-
-
-def fat_short_name(index: int) -> bytes:
-    # Every entry also gets an LFN, so an opaque deterministic alias is enough.
-    return f"X{index:07X}".encode("ascii") + b"   "
-
-
-def write_userstore(disk, output_offset: int, sectors: int,
-                    payload: Path | None = None) -> None:
-    """Create the nested-MBR p4 and optionally populate its FAT32 userstore."""
+def write_userstore(disk, output_offset: int, sectors: int) -> None:
+    """Create the nested MBR and empty FAT32 volume used by stock userstore."""
     inner_start = 16
     fat_sectors = sectors - inner_start
-
-    # userstore clears the first cylinder before creating the nested MBR.
-    # Clear the complete FAT metadata area as well so this function is safe
-    # for an in-place repair of an existing, differently formatted p4.
-    disk.seek(output_offset)
-    disk.write(b"\0" * (inner_start * SECTOR_SIZE))
 
     inner_mbr = bytearray(SECTOR_SIZE)
     inner_mbr[446:462] = struct.pack(
@@ -234,99 +117,11 @@ def write_userstore(disk, output_offset: int, sectors: int,
     boot[510:512] = b"\x55\xaa"
 
     fs_offset = output_offset + inner_start * SECTOR_SIZE
-    data_start = reserved + fat_count * sectors_per_fat
-    cluster_size = sectors_per_cluster * SECTOR_SIZE
-    root = build_fat_tree(payload) if payload else FatNode("")
-
-    next_cluster = 2
-    short_index = 1
-    short_names: dict[int, bytes] = {}
-    for node in iter_fat_nodes(root):
-        if node is root:
-            entry_count = sum(
-                len(lfn_entries(child.name, fat_short_name(short_index + index))) + 1
-                for index, child in enumerate(node.children)
-            )
-        elif node.is_dir:
-            entry_count = 2 + sum(
-                len(lfn_entries(child.name, fat_short_name(short_index + index))) + 1
-                for index, child in enumerate(node.children)
-            )
-        else:
-            entry_count = 0
-
-        if node.is_dir:
-            count = max(1, math.ceil(entry_count * 32 / cluster_size))
-        else:
-            count = math.ceil(node.size / cluster_size)
-        node.clusters = list(range(next_cluster, next_cluster + count))
-        node.first_cluster = node.clusters[0] if node.clusters else 0
-        next_cluster += count
-        for child in node.children:
-            short_names[id(child)] = fat_short_name(short_index)
-            short_index += 1
-
-    if next_cluster - 2 > clusters:
-        raise SystemExit(f"userstore payload does not fit ({next_cluster - 2} clusters required)")
-
-    fat = bytearray(sectors_per_fat * SECTOR_SIZE)
-    struct.pack_into("<II", fat, 0, 0x0FFFFFF8, 0xFFFFFFFF)
-    for node in iter_fat_nodes(root):
-        for index, cluster in enumerate(node.clusters):
-            following = (node.clusters[index + 1]
-                         if index + 1 < len(node.clusters) else 0x0FFFFFFF)
-            struct.pack_into("<I", fat, cluster * 4, following)
-
-    fsinfo = bytearray(SECTOR_SIZE)
-    struct.pack_into("<I", fsinfo, 0, 0x41615252)
-    struct.pack_into("<I", fsinfo, 484, 0x61417272)
-    struct.pack_into("<II", fsinfo, 488, clusters - (next_cluster - 2), next_cluster)
-    struct.pack_into("<I", fsinfo, 508, 0xAA550000)
-
-    disk.seek(fs_offset)
-    disk.write(b"\0" * (data_start * SECTOR_SIZE))
-    for sector, data in ((0, boot), (1, fsinfo), (6, boot), (7, fsinfo)):
-        disk.seek(fs_offset + sector * SECTOR_SIZE)
-        disk.write(data)
+    write_fat32_headers(disk, fs_offset, boot, free_clusters=clusters - 1, next_cluster=3)
+    # A new sparse disk already contains zeroed FAT entries and an empty root.
     for fat_index in range(fat_count):
         disk.seek(fs_offset + (reserved + fat_index * sectors_per_fat) * SECTOR_SIZE)
-        disk.write(fat)
-
-    def cluster_offset(cluster: int) -> int:
-        return fs_offset + (data_start + (cluster - 2) * sectors_per_cluster) * SECTOR_SIZE
-
-    def write_chain(node: FatNode, data: bytes) -> None:
-        for index, cluster in enumerate(node.clusters):
-            chunk = data[index * cluster_size:(index + 1) * cluster_size]
-            disk.seek(cluster_offset(cluster))
-            disk.write(chunk)
-            if len(chunk) < cluster_size:
-                disk.write(b"\0" * (cluster_size - len(chunk)))
-
-    def write_directory(node: FatNode, parent: FatNode | None) -> None:
-        entries: list[bytes] = []
-        if parent is not None:
-            entries.append(fat_dir_entry(b".          ", 0x10, node.first_cluster))
-            entries.append(fat_dir_entry(
-                b"..         ", 0x10,
-                0 if parent is root else parent.first_cluster,
-            ))
-        for child in node.children:
-            short_name = short_names[id(child)]
-            entries.extend(lfn_entries(child.name, short_name))
-            entries.append(fat_dir_entry(
-                short_name, 0x10 if child.is_dir else 0x20,
-                child.first_cluster, child.size,
-            ))
-        write_chain(node, b"".join(entries))
-        for child in node.children:
-            if child.is_dir:
-                write_directory(child, node)
-            elif child.clusters:
-                with child.source.open("rb") as source:
-                    write_chain(child, source.read())
-
-    write_directory(root, None)
+        disk.write(struct.pack("<III", 0x0FFFFFF8, 0xFFFFFFFF, 0x0FFFFFFF))
 
 
 def lfn_checksum(short_name: bytes) -> int:
@@ -429,14 +224,6 @@ def write_waveform_store(disk, output_offset: int) -> None:
     boot[82:90] = b"FAT32   "
     boot[510:512] = b"\x55\xaa"
 
-    used_clusters = 3  # root directory, waveform_to_use and the waveform
-    fsinfo = bytearray(sector_size)
-    struct.pack_into("<I", fsinfo, 0, 0x41615252)
-    struct.pack_into("<I", fsinfo, 484, 0x61417272)
-    struct.pack_into("<II", fsinfo, 488,
-                     cluster_count - used_clusters, 5)
-    struct.pack_into("<I", fsinfo, 508, 0xAA550000)
-
     fat = bytearray(sector_size)
     struct.pack_into("<III", fat, 0, 0x0FFFFFF8, 0xFFFFFFFF, 0x0FFFFFFF)
     struct.pack_into("<II", fat, 3 * 4, 0x0FFFFFFF, 0x0FFFFFFF)
@@ -462,9 +249,8 @@ def write_waveform_store(disk, output_offset: int) -> None:
 
     disk.seek(output_offset)
     disk.write(b"\0" * WAVEFORM_STORE_SIZE)
-    for sector, data in ((0, boot), (1, fsinfo), (6, boot), (7, fsinfo)):
-        disk.seek(output_offset + sector * sector_size)
-        disk.write(data)
+    # Clusters 2 through 4 hold the root directory, waveform_to_use and the waveform.
+    write_fat32_headers(disk, output_offset, boot, free_clusters=cluster_count - 3, next_cluster=5)
     for fat_index in range(fat_count):
         disk.seek(output_offset + (reserved + fat_index * sectors_per_fat) * sector_size)
         disk.write(fat)
@@ -474,82 +260,44 @@ def write_waveform_store(disk, output_offset: int) -> None:
     disk.write(payload)
 
 
-def build(
-    output: Path,
-    kernel: Path,
-    rootfs: Path | None,
-    *,
-    layout: str = "wario",
-    diagnostics_kernel: Path | None = None,
-    diagnostics: Path | None = None,
-    local: Path | None = None,
-    userstore: Path | None = None,
-) -> None:
-    """Build a sparse legacy i.MX6 Kindle eMMC user-area image."""
-    try:
-        partitions = PARTITION_LAYOUTS[layout]
-    except KeyError as error:
-        raise ValueError(f"unknown i.MX6 Kindle partition layout: {layout}") from error
+def build(output: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+    board = definition["builder"]
+    if board == "oasis-duet":
+        rootfs.prepare_oasis(prepared)
+    else:
+        rootfs.prepare_wario_heisenberg(prepared, group=board)
+    kernel = artifacts["kernel"]
+    diagnostics_kernel = artifacts.get("diagnostics_kernel")
+    diagnostics = artifacts.get("diagnostics")
+    root_sectors, user_sectors, disk_sectors = LAYOUTS[definition.get("wario_layout", board)]
+    root_start = 65536
+    diags_start = root_start + root_sectors
+    local_start = diags_start + 131072
+    user_start = local_start + 131072
+    partitions = [
+        (root_start, root_sectors, 0x83, True),
+        (diags_start, 131072, 0x83, False),
+        (local_start, 131072, 0x83, False),
+        (user_start, user_sectors, 0x0B, False),
+    ]
+    if KERNEL_OFFSET + kernel.stat().st_size > DIAGS_KERNEL_OFFSET:
+        raise ValueError("kernel overlaps the diagnostics-kernel slot")
+    if diagnostics_kernel and DIAGS_KERNEL_OFFSET + diagnostics_kernel.stat().st_size > root_start * SECTOR_SIZE:
+        raise ValueError("diagnostics kernel overlaps the partition-1 boundary")
+    if prepared.stat().st_size > root_sectors * SECTOR_SIZE:
+        raise ValueError("rootfs exceeds the selected layout's p1")
+    if diagnostics and diagnostics.stat().st_size != 64 * 1024**2:
+        raise ValueError("diagnostics image must be exactly 64 MiB")
 
-    kernel_size = kernel.stat().st_size
-    p1_offset = partitions[0][0] * SECTOR_SIZE
-    if KERNEL_OFFSET + kernel_size > DIAGS_KERNEL_OFFSET:
-        raise SystemExit("kernel overlaps the diagnostics-kernel slot")
-    if (diagnostics_kernel and
-            DIAGS_KERNEL_OFFSET + diagnostics_kernel.stat().st_size > p1_offset):
-        raise SystemExit("diagnostics kernel overlaps the partition-1 boundary")
-
-    if diagnostics and diagnostics.stat().st_size != 64 * 1024 * 1024:
-        raise SystemExit("diagnostics image must be exactly 64 MiB")
-    if local and local.stat().st_size != 64 * 1024 * 1024:
-        raise SystemExit("local image must be exactly 64 MiB")
-    if userstore and not userstore.is_dir():
-        raise SystemExit("userstore must name a directory")
-
-    output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w+b") as disk:
-        kernel_slots = [(kernel, KERNEL_OFFSET)]
-        if diagnostics_kernel:
-            kernel_slots.append((diagnostics_kernel, DIAGS_KERNEL_OFFSET))
-        for kernel_path, kernel_offset in kernel_slots:
-            disk.seek(USER_AREA_OFFSET + kernel_offset)
-            with kernel_path.open("rb") as kernel:
-                shutil.copyfileobj(kernel, disk)
-
-        rootfs_size = 0
-        if rootfs:
-            rootfs_offset = USER_AREA_OFFSET + p1_offset
-            disk.seek(rootfs_offset)
-            with rootfs.open("rb") as rootfs_file:
-                rootfs_size = copy_stream(rootfs_file, disk)
-            if rootfs_size > partitions[0][1] * SECTOR_SIZE:
-                raise SystemExit("rootfs exceeds the selected layout's p1")
-
-        if diagnostics:
-            disk.seek(USER_AREA_OFFSET + partitions[1][0] * SECTOR_SIZE)
-            with diagnostics.open("rb") as diags:
-                copy_stream(diags, disk)
-
-        write_waveform_store(disk, USER_AREA_OFFSET + WAVEFORM_STORE_OFFSET)
-
-        write_local_partition(
-            disk, USER_AREA_OFFSET + partitions[2][0] * SECTOR_SIZE,
-            local,
-        )
-        write_userstore(
-            disk,
-            USER_AREA_OFFSET + partitions[3][0] * SECTOR_SIZE,
-            partitions[3][1],
-            userstore,
-        )
-
-        user_size = (4194304 if layout == "duet" else USER_AREA_SECTORS) * SECTOR_SIZE
-        disk_size = USER_AREA_OFFSET + user_size
-        disk.truncate(disk_size)
-
-        if rootfs:
-            disk.seek(rootfs_offset + EXT_MAGIC_OFFSET)
-            if disk.read(2) != b"\x53\xef":
-                raise SystemExit("rootfs is not an ext filesystem")
-        disk.seek(USER_AREA_OFFSET)
+        disk.truncate(disk_sectors * SECTOR_SIZE)
         disk.write(make_mbr(partitions))
+        copy_sparse(kernel, disk, KERNEL_OFFSET)
+        if diagnostics_kernel:
+            copy_sparse(diagnostics_kernel, disk, DIAGS_KERNEL_OFFSET)
+        copy_sparse(prepared, disk, root_start * SECTOR_SIZE)
+        if diagnostics:
+            copy_sparse(diagnostics, disk, diags_start * SECTOR_SIZE)
+        write_waveform_store(disk, WAVEFORM_STORE_OFFSET)
+        write_blank_local_partition(disk, local_start * SECTOR_SIZE)
+        write_userstore(disk, user_start * SECTOR_SIZE, user_sectors)

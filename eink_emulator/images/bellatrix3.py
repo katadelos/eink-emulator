@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from . import bellatrix, bellatrix_waveform, gpt, rootfs, scribe_waveform_partition
 from .common import find_tool, write_partition
@@ -89,24 +90,18 @@ def initialize_persistent_filesystems(
             write_partition(image, layout, name, filesystem)
 
 
-def build(
-    image: Path, *, board: str, boot_image: Path, original_rootfs: Path, prepared_rootfs: Path,
-    size: int = 8 * 1024**3,
-) -> None:
+def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+    board = definition["machine_properties"]["board"]
+    original_rootfs = artifacts["rootfs"]
     if board not in BOARDS:
         raise ValueError(f"unsupported Bellatrix3 board: {board}")
-    for payload in (boot_image, original_rootfs):
-        if not payload.is_file():
-            raise ValueError(f"missing {board} firmware: {payload}")
     if original_rootfs.stat().st_size != ROOTFS_SIZE:
         raise ValueError("Bellatrix3 requires the original 768 MiB rootfs image")
-    if size % 512 or size < 4 * 1024**3:
-        raise ValueError("Bellatrix3 disk must be sector-aligned and at least 4 GiB")
 
     layout = gpt.create_image(
-        image, size, partitions=PARTITIONS, namespace=f"bellatrix3-{board}",
+        image, 8 * 1024**3, partitions=PARTITIONS, namespace=f"bellatrix3-{board}",
     )
-    write_partition(image, layout, "kernel", boot_image)
+    write_partition(image, layout, "kernel", artifacts["boot_image"])
     fixture = bellatrix_waveform.write_waveform(
         image.parent / "synthetic-waveform", product=board,
     )
@@ -119,8 +114,8 @@ def build(
             volume_label="SCRIBE WFM ",
         )
         write_partition(image, layout, "wfm", waveform_partition)
-    rootfs.prepare_bellatrix3(prepared_rootfs, board=board, waveform=fixture)
-    write_partition(image, layout, "rootfs", prepared_rootfs)
+    rootfs.prepare_bellatrix3(prepared, board=board, waveform=fixture)
+    write_partition(image, layout, "rootfs", prepared)
     initialize_persistent_filesystems(image, layout, original_rootfs)
     # /keys is intentionally empty: DHAv2-optee skips that mount.
     # The stock dual-filesystem userstore probe accepts this ext4 layout.

@@ -5,6 +5,7 @@ import hashlib
 import struct
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from . import bellatrix, gpt, rootfs, scribe_waveform, scribe_waveform_partition
 from .common import write_partition
@@ -127,16 +128,11 @@ def initialize_factory_data(image: Path, layout: dict[str, tuple[int, int]]) -> 
     bellatrix.initialize_miscdata(image, layout)
 
 
-def build(
-    image: Path, *, platform: str, boot_image: Path, firmware_image: Path,
-    original_rootfs: Path, prepared_root: Path,
-    size: int = 8 * 1024**3,
-) -> None:
+def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+    platform = definition["image_platform"]
+    original_rootfs = artifacts["rootfs"]
     if platform not in PLATFORM_NAMESPACES:
         raise ValueError(f"unsupported MT8115 image platform: {platform}")
-    for payload in (boot_image, firmware_image, original_rootfs):
-        if not payload.is_file():
-            raise ValueError(f"missing {platform} firmware: {payload}")
     rootfs_size = original_rootfs.stat().st_size
     if rootfs_size % 512 or rootfs_size < 64:
         raise ValueError(f"{platform} rootfs must be a sector-aligned AVB image")
@@ -144,32 +140,30 @@ def build(
         stream.seek(-64, 2)
         if stream.read(4) != b"AVBf":
             raise ValueError(f"{platform} rootfs is missing its stock AVB footer")
-    if size % 512:
-        raise ValueError("disk size must be sector-aligned")
     layout = gpt.create_image(
-        image, size, partitions=partitions(rootfs_size),
+        image, 8 * 1024**3, partitions=partitions(rootfs_size),
         namespace=PLATFORM_NAMESPACES[platform],
     )
-    write_partition(image, layout, "firmware", firmware_image)
+    write_partition(image, layout, "firmware", artifacts["aux_firmware"])
     with tempfile.TemporaryDirectory(
         prefix=".mt8115-prepared-", dir=image.parent,
     ) as temporary:
         prepared_boot = Path(temporary) / "boot.img"
-        rootfs.prepare_offline_setup(prepared_root)
+        rootfs.prepare_offline_setup(prepared)
         rootfs.transform_file(
-            prepared_root, "/etc/shadow", "0100600", rootfs.blank_root_password,
+            prepared, "/etc/shadow", "0100600", rootfs.blank_root_password,
         )
         rootfs.replace_file(
-            prepared_root, rootfs.OVERRIDES / "bellatrix3/console.conf",
+            prepared, rootfs.OVERRIDES / "bellatrix3/console.conf",
             "/etc/upstart/console.conf", "0100644",
         )
         rootfs.transform_file(
-            prepared_root, "/etc/upstart/langpicker.conf", "0100644", patch_langpicker,
+            prepared, "/etc/upstart/langpicker.conf", "0100644", patch_langpicker,
         )
-        rootfs.prepare_usb_network(prepared_root, mass_storage=False)
-        prepare_boot(boot_image, prepared_boot)
+        rootfs.prepare_usb_network(prepared, mass_storage=False)
+        prepare_boot(artifacts["boot_image"], prepared_boot)
         write_partition(image, layout, "kernel", prepared_boot)
-        write_partition(image, layout, "system", prepared_root)
+        write_partition(image, layout, "system", prepared)
     # Emulator-specific stimulus, clearly named and reproducible.
     waveform_directory = image.parent / "synthetic-waveform"
     waveform = scribe_waveform.write_waveform(

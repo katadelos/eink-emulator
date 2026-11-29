@@ -92,26 +92,3 @@ def create_image(path: Path, size: int, *, partitions: list[tuple[str, int]],
         disk.truncate(size)
         write_layout(disk, sectors, layout, namespace=namespace)
     return layout
-
-
-def read_layout(path: Path) -> dict[str, tuple[int, int]]:
-    with path.open("rb") as image:
-        image.seek(SECTOR_SIZE)
-        header = image.read(SECTOR_SIZE)
-        if header[:8] != b"EFI PART":
-            raise SystemExit(f"{path}: not a GPT eMMC image")
-        entries_lba, count, entry_size = struct.unpack_from("<QII", header, 72)
-        if entry_size < ENTRY_SIZE:
-            raise SystemExit(f"{path}: unsupported GPT entry size")
-        image.seek(entries_lba * SECTOR_SIZE)
-        entries = image.read(count * entry_size)
-
-    layout = {}
-    for index in range(count):
-        entry = entries[index * entry_size:(index + 1) * entry_size]
-        if entry[:16] == bytes(16):
-            continue
-        start, end = struct.unpack_from("<QQ", entry, 32)
-        name = entry[56:128].decode("utf-16-le").rstrip("\0")
-        layout[name] = (start, end - start + 1)
-    return layout

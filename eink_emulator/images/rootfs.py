@@ -556,78 +556,36 @@ def prepare_rex(image: Path) -> None:
     prepare_usb_network(image)
 
 
-def prepare_bellatrix(
-    image: Path, *, board: str
-) -> None:
-    if board not in {"cava", "malbec", "rossini", "sangria", "sangria-color"}:
-        raise ValueError(f"unsupported Bellatrix board: {board}")
-    varlocal_mount = ("/etc/upstart/varlocal_functions", "0100755")
-    inline_varlocal = not file_exists(image, varlocal_mount[0])
-    if inline_varlocal:
-        # Releases up to at least 5.16.3, on every board, mount var-local in
-        # the upstart job; the layout follows the firmware version.
-        varlocal_mount = ("/etc/upstart/filesystems_var_local.conf", "0100644")
-    transforms = [
-        ("/etc/upstart/framework.conf", "0100644", bellatrix_patch_framework),
-        (
-            "/etc/upstart/framework_setup.conf",
-            "0100644",
-            bellatrix_patch_framework_setup,
-        ),
-        (
-            *varlocal_mount,
-            bellatrix_patch_ext3_varlocal_mount
-            if board in {"cava", "malbec"}
-            else bellatrix_patch_varlocal_mount,
-        ),
-        ("/etc/upstart/framework", "0100755", bellatrix_patch_java_verification),
-        (
-            "/etc/upstart/filesystems_setup.conf",
-            "0100644",
-            bellatrix_patch_filesystems_setup,
-        ),
-        ("/etc/shadow", "0100600", blank_root_password),
-    ]
-    if inline_varlocal and not file_exists(image, "/opt/amazon/factory_fresh"):
-        transforms.append((*varlocal_mount, bellatrix_patch_factory_fresh))
-    if board not in {"cava", "malbec"}:
-        transforms.insert(
-            2,
-            (
-                "/usr/sbin/mntus_functions_ext4",
-                "0100755",
-                bellatrix_patch_userstore_mount,
-            ),
-        )
-        transforms.append((
-            "/etc/upstart/filesystems_userstore.conf",
-            "0100644",
-            remove_legacy_usb_storage,
-        ))
-    # 5.20.1 still calls dump-stack on a framework timeout but no longer
-    # ships it, so there is no gdb run to suppress.
-    if board == "sangria-color" and file_exists(image, "/usr/bin/dump-stack"):
-        transforms.insert(
-            2,
-            ("/usr/bin/dump-stack", "0100755", bellatrix_patch_dump_stack),
-        )
+def prepare_bellatrix(image: Path, *, board: str, vfat_userstore: bool) -> None:
+    transform_file(image, "/etc/upstart/framework.conf", "0100644", bellatrix_patch_framework)
+    transform_file(image, "/etc/upstart/framework_setup.conf", "0100644", bellatrix_patch_framework_setup)
     if board == "sangria":
-        transforms.insert(
-            2,
-            (
-                "/etc/upstart/system_cramfs_loopbacks.conf",
-                "0100644",
-                bellatrix_patch_loopback_mounts,
-            ),
-        )
-    for destination, mode, transform in transforms:
-        transform_file(image, destination, mode, transform)
+        transform_file(image, "/etc/upstart/system_cramfs_loopbacks.conf", "0100644", bellatrix_patch_loopback_mounts)
+    # Firmware 5.20.1 still calls dump-stack but no longer ships it.
+    if board == "sangria-color" and file_exists(image, "/usr/bin/dump-stack"):
+        transform_file(image, "/usr/bin/dump-stack", "0100755", bellatrix_patch_dump_stack)
+    if not vfat_userstore:
+        transform_file(image, "/usr/sbin/mntus_functions_ext4", "0100755", bellatrix_patch_userstore_mount)
+        transform_file(image, "/etc/upstart/filesystems_userstore.conf", "0100644", remove_legacy_usb_storage)
 
+    # Older firmware mounts var-local in the Upstart job itself.
+    varlocal = ("/etc/upstart/varlocal_functions", "0100755")
+    inline = not file_exists(image, varlocal[0])
+    if inline:
+        varlocal = ("/etc/upstart/filesystems_var_local.conf", "0100644")
+    mount = bellatrix_patch_ext3_varlocal_mount if vfat_userstore else bellatrix_patch_varlocal_mount
+    transform_file(image, *varlocal, mount)
+    if inline and not file_exists(image, "/opt/amazon/factory_fresh"):
+        transform_file(image, *varlocal, bellatrix_patch_factory_fresh)
+
+    transform_file(image, "/etc/upstart/framework", "0100755", bellatrix_patch_java_verification)
+    transform_file(image, "/etc/upstart/filesystems_setup.conf", "0100644", bellatrix_patch_filesystems_setup)
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
     install_jobs(
         image, "bellatrix", "prevent-screensaver", "qemu-skip-oobe",
         "tzd", "registrationd", disabled=("minerva_service", "minervad"),
     )
-    prepare_usb_network(image, mass_storage=board in {"malbec", "cava"})
+    prepare_usb_network(image, mass_storage=vfat_userstore)
 
 
 def prepare_ao5(image: Path, *, board: str) -> None:

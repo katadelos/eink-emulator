@@ -1,7 +1,19 @@
-"""Build plain FAT32 userstore partitions for Kobo, Tolino and PocketBook."""
+"""FAT32 volume headers and plain userstore partitions."""
 
 import struct
 from typing import BinaryIO
+
+
+def write_fat32_headers(disk: BinaryIO, offset: int, boot: bytes, *,
+                        free_clusters: int, next_cluster: int) -> None:
+    """Write the boot sector and FSInfo, including their backups in sectors 6 and 7."""
+    info = bytearray(len(boot))
+    struct.pack_into("<I", info, 0, 0x41615252)
+    struct.pack_into("<III", info, 484, 0x61417272, free_clusters, next_cluster)
+    struct.pack_into("<I", info, 508, 0xAA550000)
+    for sector, contents in ((0, boot), (1, info), (6, boot), (7, info)):
+        disk.seek(offset + sector * len(boot))
+        disk.write(contents)
 
 
 def write_userstore(disk: BinaryIO, *, start: int, end: int, label: bytes = b'KOBOeReader') -> None:
@@ -27,13 +39,7 @@ def write_userstore(disk: BinaryIO, *, start: int, end: int, label: bytes = b'KO
     boot[71:82] = label
     boot[82:90] = b'FAT32   '
     boot[510:] = b'\x55\xaa'
-    info = bytearray(512)
-    struct.pack_into('<I', info, 0, 0x41615252)
-    struct.pack_into('<III', info, 484, 0x61417272, clusters - 1, 3)
-    struct.pack_into('<I', info, 508, 0xaa550000)
-    for sector, data in ((0, boot), (6, boot), (1, info), (7, info)):
-        disk.seek((start + sector) * 512)
-        disk.write(data)
+    write_fat32_headers(disk, start * 512, boot, free_clusters=clusters - 1, next_cluster=3)
     for index in range(2):
         disk.seek((start + reserved + index * fat_sectors) * 512)
         disk.write(struct.pack('<III', 0xffffff8, 0xffffffff, 0xfffffff))

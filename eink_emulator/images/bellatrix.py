@@ -6,9 +6,11 @@ import struct
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
-from . import bellatrix_waveform, gpt, scribe_waveform_partition
+from . import bellatrix_waveform, gpt, rootfs, scribe_waveform_partition
 from .common import copy_sparse, find_tool, write_partition
+from .fat import write_fat32_headers
 
 SECTOR_SIZE = 512
 PRECHARGE_DATA_SIZE = 6
@@ -197,12 +199,6 @@ def create_vfat_userstore(
     boot[82:90] = b"FAT32   "
     boot[510:512] = b"\x55\xaa"
 
-    fsinfo = bytearray(SECTOR_SIZE)
-    struct.pack_into("<I", fsinfo, 0, 0x41615252)
-    struct.pack_into("<I", fsinfo, 484, 0x61417272)
-    struct.pack_into("<II", fsinfo, 488, clusters - 1, 3)
-    struct.pack_into("<I", fsinfo, 508, 0xAA550000)
-
     fat = bytearray(sectors_per_fat * SECTOR_SIZE)
     struct.pack_into("<III", fat, 0, 0x0FFFFFF8, 0xFFFFFFFF, 0x0FFFFFFF)
 
@@ -211,9 +207,7 @@ def create_vfat_userstore(
     with image_path.open("r+b") as image:
         image.seek(partition_offset)
         image.write(inner_mbr)
-        for sector, data in ((0, boot), (1, fsinfo), (6, boot), (7, fsinfo)):
-            image.seek(filesystem_offset + sector * SECTOR_SIZE)
-            image.write(data)
+        write_fat32_headers(image, filesystem_offset, boot, free_clusters=clusters - 1, next_cluster=3)
         for index in range(fat_count):
             image.seek(
                 filesystem_offset
@@ -222,25 +216,15 @@ def create_vfat_userstore(
             image.write(fat)
 
 
-def build(
-    image: Path,
-    *,
-    board: str,
-    boot_image: Path,
-    rootfs_image: Path,
-    userstore_format: str,
-    size: int = 8 * 1024**3,
-) -> None:
-    """Compose the QEMU disk from the supplied firmware components."""
-    if size % SECTOR_SIZE or size < 4 * 1024**3:
-        raise SystemExit("image size must be sector-aligned and at least 4 GiB")
-    for payload in (boot_image, rootfs_image):
-        if not payload.is_file():
-            raise SystemExit(f"payload does not exist: {payload}")
-
-    layout = gpt.create_image(image, size, partitions=PARTITIONS, namespace="bellatrix")
-    write_partition(image, layout, "kernel", boot_image)
-    write_partition(image, layout, "rootfs", rootfs_image)
+def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+    board = definition["machine_properties"]["board"]
+    if board not in {"cava", "malbec", "rossini", "sangria", "sangria-color"}:
+        raise ValueError(f"unsupported Bellatrix board: {board}")
+    vfat_userstore = board in {"cava", "malbec"}
+    rootfs.prepare_bellatrix(prepared, board=board, vfat_userstore=vfat_userstore)
+    layout = gpt.create_image(image, 8 * 1024**3, partitions=PARTITIONS, namespace="bellatrix")
+    write_partition(image, layout, "kernel", artifacts["boot_image"])
+    write_partition(image, layout, "rootfs", prepared)
     waveform = bellatrix_waveform.write_waveform(
         image.parent / "synthetic-waveform", product=board,
     )
@@ -254,9 +238,7 @@ def build(
         )
         write_partition(image, layout, "wfm", partition)
     initialize_factory_data(image, layout)
-    if userstore_format == "vfat":
+    if vfat_userstore:
         create_vfat_userstore(image, layout)
-    elif userstore_format == "ext4":
-        create_ext4_userstore(image, layout)
     else:
-        raise ValueError(f"unsupported Bellatrix userstore format: {userstore_format}")
+        create_ext4_userstore(image, layout)

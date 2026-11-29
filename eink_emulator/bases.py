@@ -19,8 +19,8 @@ from .workspace import BASES_ROOT, BUILD_ROOT, ROOT
 # Modules used only by one family. Unlisted and newly added helpers are
 # shared inputs, so extracting a helper cannot silently leave a stale base.
 FAMILY_MODULES = {
-    "kindle": {"addons", "ao5", "bellatrix", "bellatrix3", "imx6_mmc", "kindle", "kt4",
-               "mt8115", "oasis", "rex", "scribe_waveform", "scribe_waveform_partition", "tequila", "yoshi"},
+    "kindle": {"addons", "ao5", "bellatrix", "bellatrix3", "imx6_mmc", "kindle", "kindle_gpt",
+               "mt8115", "scribe_waveform", "scribe_waveform_partition", "yoshi"},
     "kobo": {"elipsa2e", "forma", "kobo", "kobo_sd"},
     "pocketbook": {"pocketbook", "pocketbook_a13", "pocketbook_b288", "pocketbook_b300", "pocketbook_update",
                    "pocketbook_firmware", "pocketbook_sunxi"},
