@@ -27,7 +27,6 @@ from eink_emulator.qemu import QEMU_IMG, QEMU_SYSTEMS
 from eink_emulator.qmp import QMPClient, QMPError
 from eink_emulator.ssh_repair import repair_disk
 from eink_emulator.storage import create_overlay, read_machine, storage_lock, write_json
-from eink_emulator.workspace import BUILD_ROOT
 
 
 def checked_path(value: str) -> Path:
@@ -210,7 +209,7 @@ def rekey(args: argparse.Namespace) -> None:
     manifest = read_bundle(args.source, "ready")
     if args.bundle.exists():
         raise ValueError(f"destination already exists: {args.bundle}")
-    with storage_lock(BUILD_ROOT):
+    with storage_lock():
         runtime = args.bundle / "capture"
         runtime.mkdir(parents=True)
         repair_disk(QEMU_IMG, args.source / "disk.qcow2", runtime / "disk.qcow2")

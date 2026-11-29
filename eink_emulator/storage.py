@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import ftvdb
-from .workspace import MACHINES_ROOT
+from .workspace import BUILD_ROOT, MACHINES_ROOT
 
 
 def machine_directory(name: str) -> Path:
@@ -74,9 +74,9 @@ def create_overlay(qemu_img: Path, disk: Path, base: Path) -> None:
 
 
 @contextmanager
-def storage_lock(build_root: Path) -> Iterator[None]:
-    build_root.mkdir(parents=True, exist_ok=True)
-    with (build_root / "storage.lock").open("a") as lock:
+def storage_lock() -> Iterator[None]:
+    BUILD_ROOT.mkdir(parents=True, exist_ok=True)
+    with (BUILD_ROOT / "storage.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

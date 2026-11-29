@@ -3,42 +3,37 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shlex
 import subprocess
 import sys
-from contextlib import nullcontext
+from collections.abc import Callable
 from pathlib import Path
 
-from .catalogue import load_catalogue, model_definition
+from . import listing
+from .catalogue import model_definition
 from .extensions import LocalCommand, discover_commands
-from .firmware import (
-    firmware_directory, firmware_source, import_package,
-    install_version, installed_versions, inventory,
-)
+from .firmware import firmware_directory, import_package, install_version
 from .images import addons
 from .instances import create_machine, delete_machine, reset_machine
+from .listing import allocated_size, human_size, print_storage_summary
 from .launch import LaunchOptions, RuntimePaths, display_args, launch_command
 from .qemu import QEMU_IMG, QEMU_SYSTEMS, build as build_qemu, require_qemu_tools
 from .qmp import QMPError, qmp_status
 from .ssh import LOGIN_KEY
 from .storage import (
-    base_families, disk_info, image_references,
+    base_families, image_references,
     open_files, read_machine, storage_lock, unused_bases, write_base,
 )
-from .workspace import BASES_ROOT, BUILD_ROOT, FIRMWARE_ROOT, MACHINES_ROOT, ROOT
+from .workspace import FIRMWARE_ROOT, ROOT
 
 
-def fail(message: str) -> None:
-    raise SystemExit(message)
-
-
+@storage_lock()
 def command_create(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     if args.sideloaded:
         if definition["builder"] not in {"aurahd", "forma", "elipsa2e"}:
-            fail("--sideloaded is only supported by Kobo Aura HD, Forma and Elipsa 2E")
+            raise SystemExit("--sideloaded is only supported by Kobo Aura HD, Forma and Elipsa 2E")
         definition["sideloaded"] = True
     addon_plan = addons.plan(args.model, jailbreak=args.jailbreak, kual=args.kual,
                              mrpi=args.mrpi, jbsh=args.jbsh, no_opkg=args.no_opkg,
@@ -46,8 +41,8 @@ def command_create(args: argparse.Namespace) -> None:
     if addon_plan:
         definition["addons"] = addon_plan
     machine = create_machine(args.name, args.model, definition, profile=args.profile, firmware=args.firmware)
-    version = machine.firmware_version
-    print(f"created {args.name} ({definition['description']}" + (f", firmware {version})" if version else ")"))
+    version = f", firmware {machine.firmware_version}" if machine.firmware_version else ""
+    print(f"created {args.name} ({definition['description']}{version})")
     print(f"run it with: eink run {args.name}")
     if addon_plan and addon_plan.get("jbsh"):
         print("jb.sh runs during the first boot, before the framework starts")
@@ -112,85 +107,6 @@ def exec_qemu(command: list[str]) -> None:
     os.execv(command[0], command)
 
 
-def human_size(size: int | None) -> str:
-    if size is None:
-        return "-"
-    value = float(size)
-    for suffix in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if value < 1024 or suffix == "TiB":
-            return f"{value:.0f}{suffix}" if suffix == "B" else f"{value:.1f}{suffix}"
-        value /= 1024
-    return str(size)
-
-
-def allocated_size(path: Path) -> int:
-    return path.stat().st_blocks * 512
-
-
-def image_info(path: Path) -> tuple[int | None, str]:
-    if not QEMU_IMG.is_file():
-        return None, "-"
-    try:
-        value = disk_info(QEMU_IMG, path)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-        return None, "?"
-    backing = value.get("backing-filename") or "-"
-    return value.get("virtual-size"), Path(backing).name if backing != "-" else backing
-
-
-def print_table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
-    widths = [len(header) for header in headers]
-    for row in rows:
-        widths = [max(width, len(cell)) for width, cell in zip(widths, row)]
-    print("  ".join(header.ljust(width) for header, width in zip(headers, widths)))
-    print("  ".join("-" * width for width in widths))
-    for row in rows:
-        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)))
-
-
-def command_list(_: argparse.Namespace) -> None:
-    rows: list[tuple[str, ...]] = []
-    if MACHINES_ROOT.is_dir():
-        for directory in sorted(path for path in MACHINES_ROOT.glob("[!.]*") if path.is_dir()):
-            try:
-                machine = read_machine(directory.name)
-                state = "ready" if machine.disk.is_file() and (ROOT / machine.base).is_file() else "incomplete"
-                allocated = human_size(allocated_size(machine.disk)) if machine.disk.is_file() else "-"
-                rows.append((directory.name, machine.model, machine.firmware_version or "-", state, allocated, machine.created[:10]))
-            except (OSError, ValueError):
-                rows.append((directory.name, "?", "-", "invalid", "-", "-"))
-    if rows:
-        print_table(("NAME", "MODEL", "FIRMWARE", "STATE", "OVERLAY", "CREATED"), rows)
-    else:
-        print("No machines. Create one with: eink create NAME --model MODEL")
-    print_storage_summary()
-
-
-def print_storage_summary() -> None:
-    totals = {"overlays": 0, "bases": 0, "other": 0}
-    seen: set[tuple[int, int]] = set()
-    for directory in (BASES_ROOT, MACHINES_ROOT):
-        for path in directory.rglob("*"):
-            if not path.is_file():
-                continue
-            stat = path.stat()
-            identity = (stat.st_dev, stat.st_ino)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            group = "other"
-            if path.parent == BASES_ROOT and path.suffix == ".qcow2":
-                group = "bases"
-            elif path.name == "disk.qcow2" and path.parent.parent == MACHINES_ROOT:
-                group = "overlays"
-            totals[group] += stat.st_blocks * 512
-    print(f"\nMachine overlays: {human_size(totals['overlays'])}; "
-          f"shared bases: {human_size(totals['bases'])}; "
-          f"other machine/image files: {human_size(totals['other'])}.")
-    print(f"Total allocated: {human_size(sum(totals.values()))} "
-          "(shared bases counted once; excludes imported firmware and build files).")
-
-
 def prune_bases(paths: list[Path], *, dry_run: bool) -> None:
     allocated = sum(allocated_size(path) for path in paths)
     for path in paths:
@@ -202,12 +118,14 @@ def prune_bases(paths: list[Path], *, dry_run: bool) -> None:
     print(f"{action} {human_size(allocated)} from {len(paths)} unused base images.")
 
 
+@storage_lock()
 def command_delete(args: argparse.Namespace) -> None:
     bases = delete_machine(read_machine(args.name), dry_run=args.dry_run)
     print(f"{'would delete' if args.dry_run else 'deleted'} machine {args.name}")
     prune_bases(bases, dry_run=args.dry_run)
 
 
+@storage_lock()
 def command_reset(args: argparse.Namespace) -> None:
     machine = read_machine(args.name)
     reset_machine(machine, dry_run=args.dry_run)
@@ -218,31 +136,13 @@ def command_reset(args: argparse.Namespace) -> None:
         print(f"run it with: eink run {args.name}")
 
 
-def command_images(args: argparse.Namespace) -> None:
-    if args.dry_run and not (args.prune or args.compact):
-        fail("--dry-run requires --prune or --compact")
-    if args.compact or args.prune:
-        with storage_lock(BUILD_ROOT):
-            if args.compact:
-                command_compact(args)
-            else:
-                references = image_references(ROOT, QEMU_IMG)
-                prune_bases(unused_bases(ROOT, references), dry_run=args.dry_run)
-        return
-    paths = sorted(BASES_ROOT.glob("*.qcow2")) if BASES_ROOT.is_dir() else []
-    if MACHINES_ROOT.is_dir():
-        paths.extend(sorted(MACHINES_ROOT.glob("*/disk.qcow2")))
-    rows: list[tuple[str, ...]] = []
-    for path in paths:
-        virtual, backing = image_info(path)
-        rows.append((str(path.relative_to(ROOT)), human_size(virtual), human_size(allocated_size(path)), backing))
-    if rows:
-        print_table(("IMAGE", "VIRTUAL", "ALLOCATED", "BACKING"), rows)
-    else:
-        print("No generated images.")
-    print_storage_summary()
+@storage_lock()
+def command_prune(args: argparse.Namespace) -> None:
+    references = image_references(ROOT, QEMU_IMG)
+    prune_bases(unused_bases(ROOT, references), dry_run=args.dry_run)
 
 
+@storage_lock()
 def command_repair_ssh(args: argparse.Namespace) -> None:
     from .ssh_repair import repair_disk
 
@@ -251,11 +151,12 @@ def command_repair_ssh(args: argparse.Namespace) -> None:
     print("Cold-boot this disk. Saved RAM from the source disk cannot be restored with it.")
 
 
+@storage_lock()
 def command_compact(args: argparse.Namespace) -> None:
     families = base_families(ROOT, QEMU_IMG)
     pairs = [(path, paths[0]) for paths in families.values() for path in paths[1:]]
     if not args.dry_run and open_files([path for path, _ in pairs]):
-        fail("shared bases are in use; stop their machines before compacting")
+        raise SystemExit("shared bases are in use; stop their machines before compacting")
     reclaimed = 0
     for path, backing in pairs:
         if args.dry_run:
@@ -273,55 +174,7 @@ def command_compact(args: argparse.Namespace) -> None:
         print_storage_summary()
 
 
-def command_models(_: argparse.Namespace) -> None:
-    rows = [
-        (
-            name,
-            value["description"],
-            " | ".join(value.get("device_profiles", [])) or "-",
-        )
-        for name, value in sorted(load_catalogue().items())
-    ]
-    print_table(("MODEL", "DEVICE", "PROFILES"), rows)
-
-
-def command_firmware(_: argparse.Namespace) -> None:
-    rows: list[tuple[str, ...]] = []
-    catalogue = load_catalogue()
-    for model, definition in sorted(catalogue.items()):
-        directory = FIRMWARE_ROOT / model
-        for item in inventory(definition, directory):
-            expected = " | ".join(str(path.relative_to(ROOT)) for path in item.candidates)
-            rows.append((model, item.role, "required" if item.required else "optional", item.status, expected))
-    print_table(("MODEL", "ARTIFACT", "NEED", "STATUS", "PATH"), rows)
-    downloaded = [
-        (directory.parent.name, directory.name, status, str(directory.relative_to(ROOT)))
-        for model, definition in sorted(catalogue.items())
-        for directory, status in installed_versions(model, definition).items()
-    ]
-    if downloaded:
-        print("\nDownloaded firmware versions (use with create --firmware VERSION):")
-        print_table(("MODEL", "VERSION", "STATUS", "PATH"), downloaded)
-
-
-def command_versions(args: argparse.Namespace) -> None:
-    definition = model_definition(args.model)
-    source = firmware_source(args.model, definition)
-    available = source.releases()
-    installed = {path.name: status for path, status in installed_versions(args.model, definition).items()}
-    rows = [
-        (release.version, str(release.code), release.uploaded or "-",
-         installed.get(release.version, "-"))
-        for release in reversed(available)
-    ]
-    if rows:
-        print_table(("VERSION", "BUILD", "RELEASED", "STATUS"), rows)
-    else:
-        print(f"{source.name} lists no firmware for {args.model}.")
-    for version in sorted(installed.keys() - {release.version for release in available}):
-        print(f"{version}: {installed[version]}, no longer listed by {source.name}")
-
-
+@storage_lock()
 def command_download(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     version = install_version(args.model, definition, args.version)
@@ -331,9 +184,10 @@ def command_download(args: argparse.Namespace) -> None:
     print(f"create a machine with: eink create NAME --model {args.model}{profile} --firmware {version}")
 
 
+@storage_lock()
 def command_import(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
-    package = Path(args.package).resolve()
+    package = args.package.resolve()
     destination = FIRMWARE_ROOT / args.model
     installed = import_package(args.model, definition, package, destination)
     print(f"imported {definition['description']} firmware:")
@@ -344,35 +198,28 @@ def command_import(args: argparse.Namespace) -> None:
 def parser(extensions: dict[str, LocalCommand]) -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="eink", description=__doc__)
     root.add_argument("--version", action="version", version="%(prog)s 0.1.0")
-    root.set_defaults(lock_storage=False)
     commands = root.add_subparsers(dest="command", required=True)
 
-    build = commands.add_parser("build", help="build QEMU and its image tool")
-    build.set_defaults(handler=lambda _: build_qemu())
+    def command(name: str, handler: Callable[[argparse.Namespace], None], help_text: str) -> argparse.ArgumentParser:
+        subparser = commands.add_parser(name, help=help_text)
+        subparser.set_defaults(handler=handler)
+        return subparser
 
-    models = commands.add_parser("models", help="list supported models")
-    models.set_defaults(handler=command_models)
+    command("build", lambda _: build_qemu(), "build QEMU and its image tool")
+    command("models", listing.models, "list supported models")
+    command("firmware", listing.firmware, "show required bring-your-own firmware")
+    importer = command("import", command_import, "import a vendor firmware update package or extracted Tolino update")
+    importer.add_argument("package", type=Path)
+    importer.add_argument("--model", required=True)
 
-    firmware = commands.add_parser("firmware", help="show required bring-your-own firmware")
-    firmware.set_defaults(handler=command_firmware)
-
-    import_package = commands.add_parser(
-        "import", help="import a vendor firmware update package or extracted Tolino update"
-    )
-    import_package.add_argument("package")
-    import_package.add_argument("--model", required=True)
-    import_package.set_defaults(handler=command_import)
-
-    versions = commands.add_parser("versions", help="list firmware versions available for download")
+    versions = command("versions", listing.versions, "list firmware versions available for download")
     versions.add_argument("--model", required=True)
-    versions.set_defaults(handler=command_versions)
 
-    download = commands.add_parser("download", help="download and import a firmware version from FTVDB or Kobo")
+    download = command("download", command_download, "download and import a firmware version from FTVDB or Kobo")
     download.add_argument("version", help="firmware version, such as 5.20.1, or 'latest'")
     download.add_argument("--model", required=True)
-    download.set_defaults(handler=command_download, lock_storage=True)
 
-    create = commands.add_parser("create", help="create a persistent machine")
+    create = command("create", command_create, "create a persistent machine")
     create.add_argument("name")
     create.add_argument("--model", required=True)
     create.add_argument("--profile", help="hardware profile; required for models that expose profiles")
@@ -395,19 +242,16 @@ def parser(extensions: dict[str, LocalCommand]) -> argparse.ArgumentParser:
                         help=f"opkg feed root for Kindle (default: {addons.OPKG_FEED})")
     create.add_argument("--no-motd", action="store_true",
                         help="keep the stock Kindle login message instead of the emulator banner")
-    create.set_defaults(handler=command_create, lock_storage=True)
 
-    delete = commands.add_parser("delete", help="delete a stopped machine and prune unused shared bases")
+    delete = command("delete", command_delete, "delete a stopped machine and prune unused shared bases")
     delete.add_argument("name")
     delete.add_argument("--dry-run", action="store_true", help="show what would be removed")
-    delete.set_defaults(handler=command_delete, lock_storage=True)
 
-    reset = commands.add_parser("reset", help="discard guest changes and restore a stopped machine's prepared image")
+    reset = command("reset", command_reset, "discard guest changes and restore a stopped machine's prepared image")
     reset.add_argument("name")
     reset.add_argument("--dry-run", action="store_true", help="show the reset without changing the machine")
-    reset.set_defaults(handler=command_reset, lock_storage=True)
 
-    run = commands.add_parser("run", help="launch a persistent machine")
+    run = command("run", command_run, "launch a persistent machine")
     run.add_argument("name")
     display = run.add_mutually_exclusive_group()
     display.add_argument("--headless", action="store_true", help="disable graphical output")
@@ -419,29 +263,26 @@ def parser(extensions: dict[str, LocalCommand]) -> argparse.ArgumentParser:
     run.add_argument("--serial-socket", action="store_true", help="redirect serial to an instance-scoped Unix socket and log instead of this terminal")
     run.add_argument("--qmp-socket", action="store_true", help="expose QMP on an instance-scoped Unix socket")
     run.add_argument("--dry-run", action="store_true", help="print the QEMU command")
-    run.set_defaults(handler=command_run)
 
-    qemu = commands.add_parser("qemu", help="launch an ephemeral raw QEMU machine")
+    qemu = command("qemu", command_qemu, "launch an ephemeral raw QEMU machine")
     qemu.add_argument("--arch", choices=sorted(QEMU_SYSTEMS), default="arm")
     qemu.add_argument("--dry-run", action="store_true", help="print the QEMU command")
-    qemu.set_defaults(handler=command_qemu)
 
-    machines = commands.add_parser("list", help="list persistent machines")
-    machines.set_defaults(handler=command_list)
+    command("list", listing.machines, "list persistent machines")
 
-    repair = commands.add_parser("repair-ssh", help="copy a stopped QCOW2 disk and install the current SSH login key")
+    repair = command("repair-ssh", command_repair_ssh, "copy a stopped QCOW2 disk and install the current SSH login key")
     repair.add_argument("source", type=Path)
     repair.add_argument("output", type=Path, help="new standalone QCOW2 disk for cold boot")
-    repair.set_defaults(handler=command_repair_ssh, lock_storage=True)
 
-    images = commands.add_parser("images", help="list every generated disk image")
+    images = command("images", listing.images, "list every generated disk image")
     maintenance = images.add_mutually_exclusive_group()
-    maintenance.add_argument("--prune", action="store_true", help="remove shared bases no longer used by workspace disks")
-    maintenance.add_argument("--compact", action="store_true", help="deduplicate stopped base revisions using shared backing images")
+    maintenance.add_argument("--prune", dest="handler", action="store_const", const=command_prune,
+                             help="remove shared bases no longer used by workspace disks")
+    maintenance.add_argument("--compact", dest="handler", action="store_const", const=command_compact,
+                             help="deduplicate stopped base revisions using shared backing images")
     images.add_argument("--dry-run", action="store_true", help="preview --prune or --compact without changing images")
-    images.set_defaults(handler=command_images)
-    for name, command in extensions.items():
-        commands.add_parser(name, help=command.help, add_help=False)
+    for name, extension in extensions.items():
+        commands.add_parser(name, help=extension.help, add_help=False)
     return root
 
 
@@ -458,19 +299,18 @@ def dispatch(argv: list[str]) -> None:
         argv, extra = argv[:boundary], argv[boundary + 1:]
     args = arguments.parse_args(argv)
     args.qemu_args = extra
-    with storage_lock(BUILD_ROOT) if args.lock_storage else nullcontext():
-        args.handler(args)
+    args.handler(args)
 
 
 def main() -> None:
     try:
         dispatch(sys.argv[1:])
     except (OSError, ValueError, QMPError, EOFError, argparse.ArgumentError) as error:
-        fail(str(error))
+        raise SystemExit(str(error))
     except subprocess.CalledProcessError as error:
-        fail(f"command failed with exit status {error.returncode}: {shlex.join(error.cmd)}")
+        raise SystemExit(f"command failed with exit status {error.returncode}: {shlex.join(error.cmd)}")
     except KeyboardInterrupt:
-        fail("interrupted")
+        raise SystemExit("interrupted")
 
 
 if __name__ == "__main__":

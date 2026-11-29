@@ -10,7 +10,6 @@ from .catalogue import model_definition
 from .launch import LaunchOptions, RuntimePaths, launch_command
 from .qemu import QEMU_IMG
 from .storage import Machine, storage_lock, write_json
-from .workspace import BUILD_ROOT
 
 
 def qemu_version(binary: Path) -> str:
@@ -40,7 +39,7 @@ def plan_capture(machine: Machine, *, ssh_port: int, wifi_ssh_port: int,
 def prepare_bundle(bundle: Path, disk: Path, sources: dict[str, Path], manifest: dict) -> Path:
     """Copy the disk and its boot firmware into a new bundle and return the capture directory."""
     # convert locks the source and produces a standalone copy of the disk.
-    with storage_lock(BUILD_ROOT):
+    with storage_lock():
         bundle.mkdir(parents=True)
         try:
             runtime = bundle / "capture"
