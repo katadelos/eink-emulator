@@ -64,8 +64,9 @@ closing the emulator, `./eink run pw6` reopens the same reader. Use
 `./eink run pw6 --headless` to boot it with the serial console in the terminal
 and the display window disabled.
 
-While the Paperwhite is running, open a second terminal in the checkout and
-connect over its emulated USB interface.
+The Paperwhite joins the open `Kindle-QEMU` network on first boot. From a
+second terminal in the checkout, connect over emulated USB with the command
+below, or use port 2223 for Wi-Fi.
 
 ```sh
 ssh -i build/ssh/id_ed25519 -p 2222 root@127.0.0.1

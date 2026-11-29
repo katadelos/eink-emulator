@@ -333,7 +333,7 @@ def command_create(args: argparse.Namespace) -> None:
         print(f"opkg and its default packages install on first boot from {addon_plan['opkg']['feed']}")
     if definition["network"].get("usb", {}).get("service") == "ssh":
         print(f"SSH over USB: ssh -i {shlex.quote(str(LOGIN_KEY))} -p 2222 root@127.0.0.1")
-        print("SSH over Wi-Fi: use port 2223 after joining Kindle-QEMU")
+        print("SSH over Wi-Fi: port 2223 on the Kindle-QEMU network")
 
 
 def read_machine(name: str) -> tuple[Path, dict[str, Any]]:

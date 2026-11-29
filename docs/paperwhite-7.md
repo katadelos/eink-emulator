@@ -3,8 +3,8 @@
 Experimental support for PW7 uses the Amaro (AO5) MediaTek board with 1 GiB
 RAM and a 1272 × 1696 monochrome display. Its model ID is
 `kindle-paperwhite-7`.
-The emulator skips account setup. Click the display to tap, and join
-`Kindle-QEMU` in Wi-Fi settings for network access.
+The emulator skips account setup and joins `Kindle-QEMU` on first boot.
+Click the display to tap.
 
 ## Setup
 

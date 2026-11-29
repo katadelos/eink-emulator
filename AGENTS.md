@@ -45,6 +45,9 @@ Add `--no-opkg` to `create` to skip it, or `--opkg-feed URL` to use another feed
 See `docs/kindle-addons.md#opkg-beta` for the default packages, firmware
 requirements and installation logs.
 
+New Kindle instances also join `Kindle-QEMU` on first boot. Wi-Fi SSH uses
+port 2223 by default, including on instances created with `--no-opkg`.
+
 Kindle serial and SSH logins display the bundled emulator MOTD. Add
 `--no-motd` to `create` to retain the stock login message.
 

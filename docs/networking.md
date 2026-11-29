@@ -1,8 +1,9 @@
 # Networking and SSH
 
-Kindle, Kobo and Tolino images start USB Ethernet automatically. To use Wi-Fi,
-select the open `Kindle-QEMU` access point in the guest. Both interfaces can run
-at the same time. [PocketBook Wi-Fi](#pocketbook-wi-fi) uses its own radio profiles.
+Kindle, Kobo and Tolino images start USB Ethernet automatically. New Kindle
+instances also save and join the open `Kindle-QEMU` Wi-Fi network on first
+boot. On Kobo and Tolino, select that access point in Wi-Fi settings.
+Both interfaces can run at the same time. [PocketBook Wi-Fi](#pocketbook-wi-fi) uses its own radio profiles.
 [Guest configuration changes](guest-overrides.md) require a new instance.
 
 ## Kindle SSH
@@ -13,8 +14,9 @@ Connect over USB after boot:
 ssh -i build/ssh/id_ed25519 -p 2222 root@127.0.0.1
 ```
 
-After the guest joins Wi-Fi, the same command works on port 2223. For file
-transfer, select the SCP protocol with `-O`; the guest has no SFTP server:
+Use port 2223 for SSH over Wi-Fi. After initial setup, the Kindle honours
+changes you make in Wi-Fi settings, including forgetting the network.
+For file transfer, select the SCP protocol with `-O`.
 
 ```sh
 scp -O -i build/ssh/id_ed25519 -P 2222 book.txt root@127.0.0.1:/mnt/us/
@@ -154,8 +156,16 @@ which the host `adb` server scans automatically for Android emulators.
 
 ## Wi-Fi diagnosis from serial
 
-Prefer the guest Wi-Fi controls, which also start DHCP. For manual association
-on Kindle firmware:
+On Kindle, check the active connection and the number of saved networks
+through the stock Wi-Fi service.
+
+```sh
+lipc-hash-prop -n com.lab126.wifid currentEssid
+lipc-get-prop com.lab126.wifid profileCount
+```
+
+Wi-Fi settings also start DHCP. To diagnose association at the supplicant
+level on Kindle firmware, use these commands.
 
 ```sh
 wpa_cli -i wlan0 add_network

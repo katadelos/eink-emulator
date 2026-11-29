@@ -382,6 +382,8 @@ def prepare_usb_network(
         "/usr/sbin/qemu-usb-network": ("qemu-usb-network", "0100755"),
         "/etc/upstart/qemu-usb-network.conf": ("qemu-usb-network.conf", "0100644"),
         "/etc/upstart/qemu-network-events.conf": ("qemu-network-events.conf", "0100644"),
+        "/usr/sbin/qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
+        "/etc/upstart/qemu-wifi-setup.conf": ("qemu-wifi-setup.conf", "0100644"),
         **{f"/etc/upstart/{name}.conf": ("disabled.conf", "0100644")
            for name in ("mtp", "usbnetd", "usbnet-autostart")},
     })
@@ -496,6 +498,7 @@ def prepare_tequila(source: Path, output: Path) -> None:
     prepare_network_routes(output)
     install_overrides(image=output, group="network", replacements={
         "/etc/rc5.d/S82qemu-usb-network": ("qemu-usb-network", "0100755"),
+        "/etc/rc5.d/S91qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
     })
     # SysV switches runlevels after rcS; let init supervise the event listener
     # after startup, as Upstart does on the later Kindles.

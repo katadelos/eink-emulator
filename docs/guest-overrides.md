@@ -12,8 +12,11 @@ their original base image and guest configuration.
 
 All new Kindle images start Dropbear SSH on USB and Wi-Fi. They keep the
 vendor radio services and reserve the USB controller for Ethernet by disabling
-competing MTP and USB jobs. Route and DNS hooks keep USB access available when
-the guest changes its Wi-Fi connection. See [networking](networking.md).
+competing MTP and USB jobs. On first boot, an Upstart task asks `wifid` to
+save the open `Kindle-QEMU` profile and connect to it. Kindle 4 invokes the
+same script from SysV init. Once the profile is saved, the task records
+completion in `/var/local/system/eink-wifi-initialized`. Route and DNS hooks
+keep USB access available when Wi-Fi changes. See [networking](networking.md).
 
 MediaTek Kindle and Tolino images retain the stock WMT and Wi-Fi kernel modules
 from the imported firmware. Connectivity power, bus protection and reset

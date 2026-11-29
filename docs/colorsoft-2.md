@@ -3,8 +3,8 @@
 Experimental support for Colorsoft 2 uses the Julep (JP5) platform on the
 MT8113 AO5 board, with 1 GiB RAM and a 1272 × 1696 colour display.
 Its model ID is `kindle-colorsoft-2`. The emulator skips account setup.
-First boot can take several minutes under TCG. Click the
-display to tap, and join `Kindle-QEMU` in Wi-Fi settings for network access.
+First boot can take several minutes under TCG. The Kindle joins
+`Kindle-QEMU` automatically. Click the display to tap.
 
 ## Setup
 

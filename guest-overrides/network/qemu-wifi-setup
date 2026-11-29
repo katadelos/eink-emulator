@@ -1,0 +1,36 @@
+#!/bin/sh
+# Leave subsequent connections and changes in Wi-Fi settings to wifid.
+set -eu
+marker=/var/local/system/eink-wifi-initialized
+[ ! -e "$marker" ] || exit 0
+
+wifid=com.lab126.wifid
+profile_saved()
+{
+    lipc-hash-prop -n "$wifid" profileData | grep -Fq 'essid = "Kindle-QEMU"'
+}
+
+# The init service can be running before it registers its LIPC properties.
+attempt=0
+until lipc-set-prop -i "$wifid" enable 1; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 30 ] || exit 1
+    sleep 1
+done
+
+if ! profile_saved; then
+    printf '%s\n' '{essid="Kindle-QEMU", smethod="open", secured="no"}' |
+        lipc-hash-prop "$wifid" createProfile
+fi
+lipc-set-prop -s "$wifid" cmConnect Kindle-QEMU
+
+# Older wifid versions save a new profile after association.
+for attempt in $(seq 1 30); do
+    if profile_saved; then
+        touch "$marker"
+        exit 0
+    fi
+    sleep 1
+done
+logger -t qemu-wifi-setup 'wifid did not save the Kindle-QEMU profile'
+exit 1
