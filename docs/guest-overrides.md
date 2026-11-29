@@ -127,10 +127,10 @@ retain the stock sign-in invitation.
 
 ## Kobo
 
-Forma and Elipsa 2E accept `--sideloaded` at creation. A guest hook runs before
+Aura HD, Forma and Elipsa 2E accept `--sideloaded` at creation. A guest hook runs before
 Hindenburg and Nickel. It sets an English locale and `SideloadedMode=true` so
 the first boot opens My Books without account setup. Later boots preserve
-existing settings. Both builders also enable serial root access.
+existing settings. These models also allow serial root access.
 
 All Kobo models start USB Ethernet and telnet automatically.
 

@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import BinaryIO
 
-from . import bellatrix_waveform, gpt, ntx_waveform, rootfs
+from . import bellatrix_waveform, gpt, kobo_startup, ntx_waveform, rootfs
 from .common import atomic_output, copy_sparse
 from .fat import write_userstore
 from ..ssh import ensure_login_key
@@ -237,12 +237,6 @@ def prepare_root(source: Path, output: Path, *, profile: str) -> None:
         "/etc/init.d/qemu-usb-network": ("etc/init.d/qemu-usb-network", "0100755"),
     })
 
-    def startup(contents: str) -> str:
-        needle = "/usr/local/Kobo/hindenburg &"
-        if contents.count(needle) != 1:
-            raise ValueError("Unrecognized Tolino rc.local Hindenburg startup")
-        return contents.replace(needle, "/etc/init.d/qemu-usb-network\n" + needle)
-
     def ssh_config(contents: str) -> str:
         contents, count = re.subn(
             r"(?m)^AuthorizedKeysFile\s+.*$",
@@ -271,7 +265,7 @@ def prepare_root(source: Path, output: Path, *, profile: str) -> None:
             "printf 'NTX_SF\\n' > /sys/devices/platform/14000000.hwtcon/cfa_mode"
         ))
 
-    rootfs.transform_file(output, "/etc/rc.local", "0100755", startup)
+    kobo_startup.patch_startup(output, "/etc/rc.local", "/etc/init.d/qemu-usb-network")
     if PROFILES[profile]["colour"]:
         rootfs.transform_file(output, "/etc/init.d/display-init.sh", "0100755", display_startup)
     rootfs.transform_file(output, "/etc/ssh/sshd_config", "0100600", ssh_config)

@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import shutil
 import struct
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import rootfs
+from . import kobo_startup, rootfs
 from .common import atomic_output
 from .fat import write_userstore
-from .kobo import prepare_network
 
 SECTOR_SIZE = 512
 USERSTORE_SIZE = 1024**3
@@ -36,6 +34,7 @@ class Board:
     root_partition_type: int = 0x83
     user_partition_types: tuple[int, ...] = (0x0b, 0x0c)
     display_resolution: int | None = None
+    wait_for_battery: bool = False
 
 
 BOARDS = {
@@ -47,10 +46,10 @@ BOARDS = {
                           "u-boot.bin", True),
     # Both E60Q9X captures label their ext rootfs as FAT32.
     "kobo-glo-hd": Board("kobo-glo-hd", "Glo HD", 46, 0x80000000,
-                         "u-boot.imx", False, 0x0b, display_resolution=5),
+                         "u-boot.imx", False, 0x0b, display_resolution=5, wait_for_battery=True),
     "kobo-touch-2": Board("kobo-touch-2", "Touch 2.0", 46, 0x80000000,
                           "u-boot.imx", False, 0x0b, (0x07, 0x0b, 0x0c),
-                          display_resolution=0),
+                          display_resolution=0, wait_for_battery=True),
 }
 
 
@@ -151,35 +150,10 @@ def extract_uboot(region: bytes, board: Board) -> bytes:
 def prepare_root(source: Path, output: Path, *, size: int, board: Board,
                  sideloaded: bool) -> None:
     rootfs.copy_source(source, output, maximum_size=size)
-    result = subprocess.run([str(rootfs.find_debugfs().with_name("e2fsck")),
-                             "-p", str(output)], check=False)
-    if result.returncode not in (0, 1):
-        raise ValueError(f"Could not recover the {board.description} root filesystem")
+    kobo_startup.recover_root(output)
     rootfs.run(output, "rm /etc/udev.tgz", writable=True)
-    if board.model in {"kobo-glo-hd", "kobo-touch-2"}:
-        def wait_for_battery(contents: str) -> str:
-            needle = "/usr/local/Kobo/hindenburg &\n"
-            if contents.count(needle) != 1:
-                raise ValueError(f"Unrecognized {board.description} Nickel startup")
-            return contents.replace(needle, needle + RICOH_BATTERY_WAIT)
-
-        rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", wait_for_battery)
-    if sideloaded:
-        rootfs.install_overrides(image=output, group="elipsa2e", replacements={
-            "/etc/init.d/eink-sideloaded": ("etc/init.d/eink-sideloaded", "0100755"),
-        })
-
-        def startup(contents: str) -> str:
-            marker = "/etc/init.d/eink-sideloaded\n"
-            if marker in contents:
-                return contents
-            needle = "/usr/local/Kobo/hindenburg &"
-            if contents.count(needle) != 1:
-                raise ValueError(f"Unrecognized {board.description} Hindenburg startup")
-            return contents.replace(needle, marker + needle)
-
-        rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", startup)
-    prepare_network(output)
+    after = RICOH_BATTERY_WAIT if board.wait_for_battery else ""
+    kobo_startup.prepare_usb_telnet(output, sideloaded=sideloaded, after=after)
 
 
 def build(output: Path, artifacts: dict[str, Path], *, model: str,

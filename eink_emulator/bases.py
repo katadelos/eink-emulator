@@ -43,6 +43,8 @@ def builder_inputs(model: str, definition: dict[str, Any]) -> Iterator[Path]:
         groups.update(("kindle", "network"))
     elif family == "kobo" and definition["builder"] != "elipsa2e":
         groups.add("kobo-network")
+    if definition.get("sideloaded"):
+        groups.add("kobo")
     directories = [ROOT / "guest-overrides" / group for group in groups]
     if family == "kindle":
         directories.extend(ROOT / "guest-additions" / group for group in ("kindle", "dropbear", "ssh"))

@@ -7,7 +7,7 @@ import subprocess
 import zlib
 from pathlib import Path
 
-from . import bellatrix_waveform, ntx_waveform, rootfs
+from . import bellatrix_waveform, kobo_startup, ntx_waveform, rootfs
 from .common import atomic_output
 from .fat import write_userstore
 
@@ -31,32 +31,16 @@ def prepare_root(source: Path, output: Path, *, sideloaded: bool) -> None:
     rootfs.run(output, "feature -needs_recovery", writable=True)
     subprocess.run([str(rootfs.find_debugfs().with_name("tune2fs")),
                     "-O", "^has_journal", str(output)], check=True)
-    result = subprocess.run([str(rootfs.find_debugfs().with_name("e2fsck")),
-                             "-fp", str(output)], check=False)
-    if result.returncode not in (0, 1):
-        raise ValueError("Could not recover the Elipsa 2E root filesystem")
+    kobo_startup.recover_root(output, force=True)
     rootfs.run(output, "rm /etc/udev.tgz", writable=True)
     rootfs.install_overrides(image=output, group="elipsa2e", replacements={
         "/etc/init.d/qemu-usb-network": ("etc/init.d/qemu-usb-network", "0100755"),
     })
 
-    def patch_network_startup(contents: str) -> str:
-        needle = "/usr/local/Kobo/hindenburg &"
-        if contents.count(needle) != 1:
-            raise ValueError("Unrecognized Elipsa 2E Hindenburg startup")
-        return contents.replace(needle, "/etc/init.d/qemu-usb-network\n" + needle)
-
-    rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", patch_network_startup)
+    commands = ["/etc/init.d/qemu-usb-network"]
     if sideloaded:
-        rootfs.install_overrides(image=output, group="elipsa2e", replacements={
-            "/etc/init.d/eink-sideloaded": ("etc/init.d/eink-sideloaded", "0100755"),
-        })
-        def patch_startup(contents: str) -> str:
-            needle = "/usr/local/Kobo/hindenburg &"
-            if contents.count(needle) != 1:
-                raise ValueError("Unrecognized Elipsa 2E Hindenburg startup")
-            return contents.replace(needle, "/etc/init.d/eink-sideloaded\n" + needle)
-        rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", patch_startup)
+        commands.append(kobo_startup.install_sideloaded(output))
+    kobo_startup.patch_startup(output, "/etc/init.d/rcS", *commands)
     rootfs.transform_file(output, "/etc/passwd", "0100644", rootfs.blank_root_password)
 
 
