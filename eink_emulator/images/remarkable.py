@@ -6,7 +6,6 @@ import shutil
 import struct
 import subprocess
 import tarfile
-import tempfile
 from pathlib import Path
 
 from . import rootfs
@@ -45,83 +44,73 @@ def validate_firmware(artifacts: dict[str, Path]) -> None:
         raise ValueError("reMarkable rootfs exceeds its system partition")
 
 
-def import_update(package: Path, destination: Path, *, model: str = "remarkable1") -> dict[str, Path]:
+def extract_update(package: Path, prepared: Path, *, model: str = "remarkable1") -> dict[str, Path]:
     """Read the SWU CPIO container without running its installer scripts."""
-    if not package.is_file():
-        raise SystemExit(f"firmware package does not exist: {package}")
-    if destination.exists():
-        raise SystemExit(f"firmware destination already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
     generation = {"remarkable1": 1, "remarkable2": 2, "remarkablepp": 3}[model]
     product = "ferrari" if generation == 3 else f"rm{generation}"
     suffix = ".ext4.verity.gz" if generation == 3 else ".ext4.gz"
-    with tempfile.TemporaryDirectory(prefix=f".rm{generation}-import-", dir=destination.parent) as temporary:
-        work = Path(temporary)
-        prepared = work / "prepared"
-        prepared.mkdir()
-        manifest = None
-        payload = None
-        with package.open("rb") as source:
-            while True:
-                header = source.read(110)
-                if len(header) != 110 or header[:6] not in (b"070701", b"070702"):
-                    raise ValueError("reMarkable update must be a complete SWU/CPIO archive")
-                fields = [int(header[i:i + 8], 16) for i in range(6, 110, 8)]
-                size, name_size = fields[6], fields[11]
-                if not 1 <= name_size <= 4096:
-                    raise ValueError("reMarkable update has an invalid member name")
-                name = source.read(name_size)
-                if len(name) != name_size or name[-1] != 0:
-                    raise ValueError("reMarkable update has a truncated member name")
-                name = name[:-1].decode("utf-8")
-                source.seek((-source.tell()) % 4, 1)
-                if name == "TRAILER!!!":
-                    break
-                if source.tell() + size > package.stat().st_size:
-                    raise ValueError("reMarkable update has a truncated member")
-                if name == "sw-description":
-                    if manifest is not None:
-                        raise ValueError("reMarkable update repeats its manifest")
-                    manifest = source.read(size)
-                elif generation == 3 and name == "imx-boot":
-                    if (prepared / name).exists() or size > 4 * MIB:
-                        raise ValueError("Invalid Paper Pro boot package")
-                    (prepared / name).write_bytes(source.read(size))
-                elif name.endswith(f"-{product}-public{suffix}"):
-                    if payload is not None or fields[1] & 0o170000 != 0o100000:
-                        raise ValueError("reMarkable update has an invalid root filesystem member")
-                    payload = work / "rootfs.gz"
-                    with payload.open("wb") as target:
-                        remaining = size
-                        while remaining:
-                            block = source.read(min(remaining, 8 * MIB))
-                            if not block:
-                                raise ValueError("reMarkable root filesystem is truncated")
-                            target.write(block)
-                            remaining -= len(block)
-                else:
-                    source.seek(size, 1)
-                source.seek((-source.tell()) % 4, 1)
-        manifest_product = b"ferrari" if generation == 3 else f"reMarkable{generation}".encode()
-        if manifest is None or manifest_product not in manifest or payload is None:
-            raise ValueError(f"SWU does not contain reMarkable {generation} firmware")
-        image = prepared / "rootfs.img"
-        with gzip.open(payload, "rb") as source, image.open("wb") as target:
-            shutil.copyfileobj(source, target)
-        if generation == 3:
-            from . import remarkablepp
-            installed = {"rootfs": image, "bootloader": prepared / "imx-boot"}
-            dump_file(image, "/lib/firmware/hwmon.bin", prepared / "hwmon.bin")
-            installed["hwmon"] = prepared / "hwmon.bin"
-            installed["factory"] = prepared / "factory.img"
-            remarkablepp.create_factory(installed["factory"])
-            remarkablepp.validate_firmware(installed)
-        else:
-            dump_file(image, "/boot/u-boot.imx", prepared / "u-boot.imx")
-            installed = {"rootfs": image, "bootloader": prepared / "u-boot.imx"}
-            validate_firmware(installed)
-        prepared.replace(destination)
-    return {role: destination / path.name for role, path in installed.items()}
+    manifest = None
+    payload = None
+    with package.open("rb") as source:
+        while True:
+            header = source.read(110)
+            if len(header) != 110 or header[:6] not in (b"070701", b"070702"):
+                raise ValueError("reMarkable update must be a complete SWU/CPIO archive")
+            fields = [int(header[i:i + 8], 16) for i in range(6, 110, 8)]
+            size, name_size = fields[6], fields[11]
+            if not 1 <= name_size <= 4096:
+                raise ValueError("reMarkable update has an invalid member name")
+            name = source.read(name_size)
+            if len(name) != name_size or name[-1] != 0:
+                raise ValueError("reMarkable update has a truncated member name")
+            name = name[:-1].decode("utf-8")
+            source.seek((-source.tell()) % 4, 1)
+            if name == "TRAILER!!!":
+                break
+            if source.tell() + size > package.stat().st_size:
+                raise ValueError("reMarkable update has a truncated member")
+            if name == "sw-description":
+                if manifest is not None:
+                    raise ValueError("reMarkable update repeats its manifest")
+                manifest = source.read(size)
+            elif generation == 3 and name == "imx-boot":
+                if (prepared / name).exists() or size > 4 * MIB:
+                    raise ValueError("Invalid Paper Pro boot package")
+                (prepared / name).write_bytes(source.read(size))
+            elif name.endswith(f"-{product}-public{suffix}"):
+                if payload is not None or fields[1] & 0o170000 != 0o100000:
+                    raise ValueError("reMarkable update has an invalid root filesystem member")
+                payload = prepared.parent / "rootfs.gz"
+                with payload.open("wb") as target:
+                    remaining = size
+                    while remaining:
+                        block = source.read(min(remaining, 8 * MIB))
+                        if not block:
+                            raise ValueError("reMarkable root filesystem is truncated")
+                        target.write(block)
+                        remaining -= len(block)
+            else:
+                source.seek(size, 1)
+            source.seek((-source.tell()) % 4, 1)
+    manifest_product = b"ferrari" if generation == 3 else f"reMarkable{generation}".encode()
+    if manifest is None or manifest_product not in manifest or payload is None:
+        raise ValueError(f"SWU does not contain reMarkable {generation} firmware")
+    image = prepared / "rootfs.img"
+    with gzip.open(payload, "rb") as source, image.open("wb") as target:
+        shutil.copyfileobj(source, target)
+    if generation == 3:
+        from . import remarkablepp
+        installed = {"rootfs": image, "bootloader": prepared / "imx-boot"}
+        dump_file(image, "/lib/firmware/hwmon.bin", prepared / "hwmon.bin")
+        installed["hwmon"] = prepared / "hwmon.bin"
+        installed["factory"] = prepared / "factory.img"
+        remarkablepp.create_factory(installed["factory"])
+        remarkablepp.validate_firmware(installed)
+    else:
+        dump_file(image, "/boot/u-boot.imx", prepared / "u-boot.imx")
+        installed = {"rootfs": image, "bootloader": prepared / "u-boot.imx"}
+        validate_firmware(installed)
+    return installed
 
 
 def write_bootfs(disk, files: dict[str, bytes], partitions=PARTITIONS) -> None:

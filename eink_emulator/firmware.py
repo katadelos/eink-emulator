@@ -77,78 +77,43 @@ def carve_ao5_dump(
         prepared.replace(destination)
 
 
-def import_recovery(
-    *,
-    package: Path,
-    destination: Path,
-    definition: dict[str, Any],
-) -> dict[str, Path]:
-    """Extract and atomically install a model's Kindle recovery artifacts."""
+def extract_recovery(package: Path, prepared: Path, definition: dict[str, Any]) -> dict[str, Path]:
+    """Extract the catalogue's Kindle recovery artifacts into the staging directory."""
     kindletool = shutil.which("kindletool")
     if not kindletool:
         raise SystemExit("kindletool is required to import Kindle recovery firmware")
-    if not package.is_file():
-        raise SystemExit(f"firmware package does not exist: {package}")
-    if destination.exists():
-        raise SystemExit(f"firmware destination already exists: {destination}")
 
-    import_spec = definition.get("recovery_import")
-    if not isinstance(import_spec, dict):
-        raise SystemExit("this model does not support recovery-package import")
-
-    required = definition.get("firmware", {})
+    recovery = definition["recovery_import"]
     rootfs_extract = definition.get("rootfs_extract", {})
-    if set(import_spec) & set(rootfs_extract):
-        raise SystemExit("recovery and rootfs extraction roles overlap")
-    if set(import_spec) | set(rootfs_extract) != set(required):
-        raise SystemExit("recovery import does not provide every required artifact")
-    for role, candidates in required.items():
-        if not isinstance(candidates, list) or len(candidates) != 1:
-            raise SystemExit(f"recovery import requires one output name for {role}")
+    required = definition["firmware"]
+    if recovery.keys() & rootfs_extract.keys():
+        raise ValueError("recovery and rootfs extraction roles overlap")
+    if (recovery.keys() | rootfs_extract.keys()) != required.keys():
+        raise ValueError("recovery import does not provide every required artifact")
+    outputs = {}
+    for role, names in required.items():
+        if not isinstance(names, list) or len(names) != 1:
+            raise ValueError(f"recovery import requires one output name for {role}")
+        outputs[role] = prepared / names[0]
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix=f".{destination.name}-import-", dir=destination.parent
-    ) as temporary:
-        workspace = Path(temporary)
-        extracted = workspace / "extracted"
-        prepared = workspace / "prepared"
-        extracted.mkdir()
-        prepared.mkdir()
-
-        subprocess.run(
-            [kindletool, "extract", str(package), str(extracted)],
-            check=True,
-        )
-
-        installed: dict[str, Path] = {}
-        for role, relative_source in import_spec.items():
-            source = extracted / relative_source
-            if not source.is_file():
-                raise SystemExit(
-                    f"recovery package is missing {role}: {relative_source}"
-                )
-            output_name = required[role][0]
-            output = prepared / output_name
-            output.parent.mkdir(parents=True, exist_ok=True)
-            if source.suffix == ".gz" and output.suffix != ".gz":
-                with gzip.open(source, "rb") as compressed, output.open("wb") as target:
-                    shutil.copyfileobj(compressed, target)
-            else:
-                shutil.copy2(source, output)
-            installed[role] = destination / output_name
-
-        if rootfs_extract:
-            extract_rootfs_firmware(prepared, definition)
-            installed.update({
-                role: destination / required[role][0] for role in rootfs_extract
-            })
-
-        if expected_package := definition.get("rootfs_package"):
-            validate_rootfs_package(prepared / required["rootfs"][0], expected_package)
-
-        prepared.replace(destination)
-    return installed
+    extracted = prepared.parent / "extracted"
+    extracted.mkdir()
+    subprocess.run([kindletool, "extract", str(package), str(extracted)], check=True)
+    for role, relative in recovery.items():
+        source, output = extracted / relative, outputs[role]
+        if not source.is_file():
+            raise ValueError(f"recovery package is missing {role}: {relative}")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix == ".gz" and output.suffix != ".gz":
+            with gzip.open(source, "rb") as compressed, output.open("wb") as target:
+                shutil.copyfileobj(compressed, target)
+        else:
+            shutil.copy2(source, output)
+    if rootfs_extract:
+        extract_rootfs_firmware(prepared, definition)
+    if expected_package := definition.get("rootfs_package"):
+        validate_rootfs_package(outputs["rootfs"], expected_package)
+    return outputs
 
 
 def validate_rootfs_package(image: Path, expected: str) -> None:
@@ -214,21 +179,26 @@ def inventory(definition: dict[str, Any], directory: Path, roles: set[str] | Non
     return result
 
 
-def firmware_for(model: str, definition: dict[str, Any], version: str | None = None,
-                 *, roles: set[str] | None = None) -> dict[str, Path]:
-    artifacts = inventory(definition, firmware_directory(model, version), roles)
-    missing = []
-    selected = {}
-    for item in artifacts:
+def resolve_artifacts(definition: dict[str, Any], directory: Path,
+                      roles: set[str] | None = None) -> tuple[dict[str, Path], list[Artifact]]:
+    selected, missing = {}, []
+    for item in inventory(definition, directory, roles):
         if len(item.matches) > 1:
-            raise ValueError(f"multiple files supplied for {model} {item.role}: " + ", ".join(map(str, item.matches)))
+            raise ValueError(f"ambiguous {item.role} in {directory}: " + ", ".join(map(str, item.matches)))
         if item.matches:
             selected[item.role] = item.matches[0]
         elif item.required:
-            missing.append(" or ".join(map(str, item.candidates)))
+            missing.append(item)
+    return selected, missing
+
+
+def firmware_for(model: str, definition: dict[str, Any], version: str | None = None,
+                 *, roles: set[str] | None = None) -> dict[str, Path]:
+    selected, missing = resolve_artifacts(definition, firmware_directory(model, version), roles)
     if missing:
         hint = f"Download it again with: eink download --model {model} {version}" if version else f"See {ROOT / 'docs/firmware.md'}."
-        raise ValueError("missing required firmware:\n  " + "\n  ".join(missing) + "\n" + hint)
+        paths = (" or ".join(map(str, item.candidates)) for item in missing)
+        raise ValueError("missing required firmware:\n  " + "\n  ".join(paths) + "\n" + hint)
     return selected
 
 
@@ -244,17 +214,42 @@ def installed_versions(model: str, definition: dict[str, Any]) -> dict[Path, str
             for path in sorted((VERSIONS_ROOT / model).glob("[!.]*")) if path.is_dir()}
 
 
-def import_package(model: str, definition: dict[str, Any], package: Path, destination: Path) -> dict[str, Path]:
+def extract_package(model: str, definition: dict[str, Any], package: Path, prepared: Path) -> dict[str, Path]:
+    """Write the firmware files to prepared. Its parent holds temporary extraction files."""
     builder = definition["builder"]
-    if model in pocketbook_update.FAMILIES:
-        return pocketbook_update.import_update(package, destination, model=model)
-    if builder in {"remarkable1", "remarkable2", "remarkablepp"}:
-        return remarkable.import_update(package, destination, model=builder)
+    if not (package.is_file() or (builder == "tolino" and package.is_dir())):
+        raise ValueError(f"firmware package does not exist: {package}")
     if builder == "tolino":
-        return tolino.import_update(package, destination, profile=definition["image_profile"])
+        return tolino.extract_firmware(package, prepared, profile=definition["image_profile"])
+    if model in pocketbook_update.FAMILIES:
+        return pocketbook_update.extract_update(package, prepared, model=model)
+    if builder in {"remarkable1", "remarkable2", "remarkablepp"}:
+        return remarkable.extract_update(package, prepared, model=builder)
     if "recovery_import" in definition:
-        return import_recovery(package=package, destination=destination, definition=definition)
+        return extract_recovery(package, prepared, definition)
     raise ValueError(f"firmware package import is not supported for {model}")
+
+
+def import_package(model: str, definition: dict[str, Any], package: Path, destination: Path,
+                   *, missing: list[str] | None = None) -> dict[str, Path]:
+    """Publish a validated import, or fill missing roles in an existing version."""
+    if missing is None and destination.exists():
+        raise ValueError(f"firmware destination already exists: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{model}-import-", dir=destination.parent) as temporary:
+        prepared = Path(temporary) / "firmware"
+        prepared.mkdir()
+        files = extract_package(model, definition, package, prepared)
+        roles = files.keys() if missing is None else missing
+        installed = {role: destination / files[role].relative_to(prepared) for role in roles}
+        if missing is None:
+            prepared.rename(destination)
+        else:
+            # Existing roles may contain local modifications.
+            for role, target in installed.items():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                files[role].replace(target)
+    return installed
 
 
 @dataclass(frozen=True)
@@ -305,25 +300,20 @@ def resolve_release(model: str, source: FirmwareSource, version: str) -> ftvdb.R
 def install_version(model: str, definition: dict[str, Any], version: str) -> str:
     """Use a complete installed version offline, or fetch and import its release."""
     source = firmware_source(model, definition)
-    latest = version == "latest"
-    release = None
-    if latest:
-        release = resolve_release(model, source, version)
+    release = resolve_release(model, source, version) if version == "latest" else None
+    if release is not None:
         version = release.version
     elif not ftvdb.valid_version(version):
         raise ValueError(f"invalid firmware version {version!r} (expected a version such as 5.20.1, or 'latest')")
     destination = firmware_directory(model, version)
-    missing = []
+    missing = None
     if destination.exists():
         if not destination.is_dir():
             raise ValueError(f"firmware destination is not a directory: {destination}")
-        for item in inventory(definition, destination):
-            if item.status == "ambiguous":
-                raise ValueError(f"ambiguous {item.role} in {destination}: " + ", ".join(map(str, item.matches)))
-            if item.required and not item.matches:
-                missing.append(item)
+        _, absent = resolve_artifacts(definition, destination)
+        missing = [item.role for item in absent]
         if not missing:
-            if latest:
+            if release is not None:
                 print(f"latest {definition['description']} firmware is {version} (already installed)")
             return version
 
@@ -332,18 +322,8 @@ def install_version(model: str, definition: dict[str, Any], version: str) -> str
     suffix = Path(urllib.parse.urlparse(release.urls[0]).path).suffix or ".bin"
     cached = ftvdb.fetch(release, DOWNLOADS_ROOT / f"{source.package}-{release.version}{suffix}")
     print(f"Importing firmware {release.version} into {destination.relative_to(ROOT)}", flush=True)
+    import_package(model, definition, cached, destination, missing=missing)
     if missing:
-        # Repair only missing roles. Existing files can include local modifications.
-        with tempfile.TemporaryDirectory(prefix=".repair-", dir=destination.parent) as temporary:
-            staged = Path(temporary) / "firmware"
-            fresh = import_package(model, definition, cached, staged)
-            for item in missing:
-                source_path = fresh[item.role]
-                target = destination / source_path.relative_to(staged)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                source_path.replace(target)
         firmware_for(model, definition, release.version)
-    else:
-        import_package(model, definition, cached, destination)
     cached.unlink()
     return release.version

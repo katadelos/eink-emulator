@@ -197,48 +197,36 @@ def extract_update(
     return sources
 
 
-def import_update(package: Path, destination: Path, *, profile: str) -> dict[str, Path]:
-    """Install decompressed stock inputs from an update directory, tar or zip."""
+def extract_firmware(package: Path, prepared: Path, *, profile: str) -> dict[str, Path]:
+    """Extract decompressed stock inputs from an update directory, tar or zip."""
     files = import_files(profile)
     zstd = shutil.which("zstd")
     if not zstd:
         raise SystemExit("zstd is required to import Tolino firmware")
-    if not package.exists():
-        raise SystemExit(f"firmware package does not exist: {package}")
-    if destination.exists():
-        raise SystemExit(f"firmware destination already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix=f".{destination.name}-import-", dir=destination.parent,
-    ) as temporary:
-        workspace = Path(temporary)
-        prepared = workspace / "prepared"
-        prepared.mkdir()
-        if package.is_dir():
-            sources = update_directory_files(package, files)
-        else:
-            sources = extract_update(package, files, workspace / "compressed")
-        for relative, output_name in files.values():
-            source = sources[relative]
-            subprocess.run([
-                zstd, "--decompress", "--quiet", "--sparse", str(source),
-                "-o", str(prepared / output_name),
-            ], check=True)
-        for name in ("uboot.img", "kernel.img", "tee.img"):
-            image = prepared / name
-            with image.open("rb") as stream:
-                header = stream.read(8)
-            if len(header) != 8:
-                raise SystemExit(f"{name} is truncated")
-            magic, size = struct.unpack(">II", header)
-            if magic != 0xD00DFEED or size > image.stat().st_size:
-                raise SystemExit(f"{name} is not a complete FIT image")
-        with (prepared / "rootfs.img").open("rb") as image:
-            image.seek(rootfs.EXT_MAGIC_OFFSET)
-            if image.read(2) != b"\x53\xef":
-                raise SystemExit("Tolino rootfs is not an ext filesystem")
-        prepared.replace(destination)
-    return {role: destination / output for role, (_, output) in files.items()}
+    if package.is_dir():
+        sources = update_directory_files(package, files)
+    else:
+        sources = extract_update(package, files, prepared.parent / "compressed")
+    for relative, output_name in files.values():
+        source = sources[relative]
+        subprocess.run([
+            zstd, "--decompress", "--quiet", "--sparse", str(source),
+            "-o", str(prepared / output_name),
+        ], check=True)
+    for name in ("uboot.img", "kernel.img", "tee.img"):
+        image = prepared / name
+        with image.open("rb") as stream:
+            header = stream.read(8)
+        if len(header) != 8:
+            raise SystemExit(f"{name} is truncated")
+        magic, size = struct.unpack(">II", header)
+        if magic != 0xD00DFEED or size > image.stat().st_size:
+            raise SystemExit(f"{name} is not a complete FIT image")
+    with (prepared / "rootfs.img").open("rb") as image:
+        image.seek(rootfs.EXT_MAGIC_OFFSET)
+        if image.read(2) != b"\x53\xef":
+            raise SystemExit("Tolino rootfs is not an ext filesystem")
+    return {role: prepared / output for role, (_, output) in files.items()}
 
 
 def prepare_root(source: Path, output: Path, *, profile: str) -> None:

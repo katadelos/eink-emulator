@@ -6,7 +6,6 @@ import gzip
 import shutil
 import struct
 import tarfile
-import tempfile
 import zipfile
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -86,51 +85,41 @@ class SectionReader:
         return data
 
 
-def import_update(package: Path, destination: Path, *, model: str) -> dict[str, Path]:
+def extract_update(package: Path, prepared: Path, *, model: str) -> dict[str, Path]:
     family = FAMILIES[model]
     board = family.BOARDS[model]
-    if not package.is_file():
-        raise ValueError(f"firmware package does not exist: {package}")
-    if destination.exists():
-        raise ValueError(f"firmware destination already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f".{model}-import-", dir=destination.parent) as temporary:
-        work = Path(temporary)
-        try:
-            container = unpack_container(package, work)
-        except zipfile.BadZipFile as error:
-            raise ValueError(f"{package}: invalid PocketBook update ZIP: {error}") from error
-        prepared = work / "prepared"
-        prepared.mkdir()
-        installed = {}
-        with container.open("rb") as source:
-            sections = read_sections(source, container.stat().st_size, model, board.update_model)
-            for stage, section in enumerate(sections):
-                source.seek(section.offset)
-                if family is pocketbook and section.tag == ord("@") and stage in board.logo_sources:
-                    try:
-                        installed.update(pocketbook.extract_logos(
-                            source.read(section.size), prepared, board.logo_sources[stage], board,
-                        ))
-                    except (tarfile.TarError, KeyError) as error:
-                        raise ValueError(f"{model}: invalid logo archive in update stage {stage}: {error}") from error
-                if section.tag not in family.IMPORT_FILES:
-                    continue
-                role, name = family.IMPORT_FILES[section.tag]
-                if role in installed:
-                    raise ValueError(f"PocketBook update repeats its {role} payload")
-                compressed = family is not pocketbook and section.size >= 2 and source.read(2) == b"\x1f\x8b"
-                reader = SectionReader(source, section)
-                installed[role] = prepared / name
-                with installed[role].open("wb") as target:
-                    if compressed:
-                        with gzip.GzipFile(fileobj=reader, mode="rb") as expanded:
-                            shutil.copyfileobj(expanded, target)
-                    else:
-                        shutil.copyfileobj(reader, target)
-        missing = {role for role, _ in family.IMPORT_FILES.values()} - installed.keys()
-        if missing:
-            raise ValueError(f"PocketBook update is missing: {', '.join(sorted(missing))}")
-        family.validate_firmware(installed, model=model)
-        prepared.replace(destination)
-    return {role: destination / path.name for role, path in installed.items()}
+    try:
+        container = unpack_container(package, prepared.parent)
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"{package}: invalid PocketBook update ZIP: {error}") from error
+    installed = {}
+    with container.open("rb") as source:
+        sections = read_sections(source, container.stat().st_size, model, board.update_model)
+        for stage, section in enumerate(sections):
+            source.seek(section.offset)
+            if family is pocketbook and section.tag == ord("@") and stage in board.logo_sources:
+                try:
+                    installed.update(pocketbook.extract_logos(
+                        source.read(section.size), prepared, board.logo_sources[stage], board,
+                    ))
+                except (tarfile.TarError, KeyError) as error:
+                    raise ValueError(f"{model}: invalid logo archive in update stage {stage}: {error}") from error
+            if section.tag not in family.IMPORT_FILES:
+                continue
+            role, name = family.IMPORT_FILES[section.tag]
+            if role in installed:
+                raise ValueError(f"PocketBook update repeats its {role} payload")
+            compressed = family is not pocketbook and section.size >= 2 and source.read(2) == b"\x1f\x8b"
+            reader = SectionReader(source, section)
+            installed[role] = prepared / name
+            with installed[role].open("wb") as target:
+                if compressed:
+                    with gzip.GzipFile(fileobj=reader, mode="rb") as expanded:
+                        shutil.copyfileobj(expanded, target)
+                else:
+                    shutil.copyfileobj(reader, target)
+    missing = {role for role, _ in family.IMPORT_FILES.values()} - installed.keys()
+    if missing:
+        raise ValueError(f"PocketBook update is missing: {', '.join(sorted(missing))}")
+    family.validate_firmware(installed, model=model)
+    return installed
