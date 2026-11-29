@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import urllib.parse
 import shutil
-import struct
 import subprocess
 import tarfile
 import tempfile
@@ -15,7 +14,8 @@ from typing import Any, Callable
 
 from . import ftvdb, kobo
 from .catalogue import load_catalogue
-from .images import pocketbook_update, remarkable, tolino
+from .fit import fit_size
+from .images import pocketbook_update, remarkable
 from .workspace import DOWNLOADS_ROOT, FIRMWARE_ROOT, ROOT, VERSIONS_ROOT
 
 
@@ -25,11 +25,7 @@ def carve_ao5_dump(
 ) -> None:
     """Extract stock Amaro/Julep images without importing device data."""
     def fit(data: bytes, offset: int = 0) -> bytes:
-        if len(data) < offset + 40:
-            raise ValueError("missing FIT header")
-        magic, size = struct.unpack_from(">II", data, offset)
-        if magic != 0xD00DFEED or not 40 <= size <= len(data) - offset:
-            raise ValueError("invalid FIT extent")
+        size = fit_size(data[offset:offset + 40], len(data) - offset, package.name)
         return data[offset:offset + size]
 
     if destination.exists():
@@ -220,7 +216,7 @@ def extract_package(model: str, definition: dict[str, Any], package: Path, prepa
     if not (package.is_file() or (builder == "tolino" and package.is_dir())):
         raise ValueError(f"firmware package does not exist: {package}")
     if builder == "tolino":
-        return tolino.extract_firmware(package, prepared, profile=definition["image_profile"])
+        return kobo.extract_firmware(package, prepared, profile=definition["image_profile"])
     if model in pocketbook_update.FAMILIES:
         return pocketbook_update.extract_update(package, prepared, model=model)
     if builder in {"remarkable1", "remarkable2", "remarkablepp"}:

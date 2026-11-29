@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import struct
 import sys
 import tarfile
 import tempfile
@@ -17,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from eink_emulator.firmware import extract_rootfs_firmware, validate_rootfs_package
+from eink_emulator.fit import fit_size
 
 MODEL = "kindle-basic-2026"
 DUMP_IMPORT = {
@@ -31,12 +31,10 @@ DUMP_IMPORT = {
 def carve_boot_image(source: Path, output: Path) -> None:
     """Extract the signed inline FIT at the start of a kernel partition."""
     with source.open("rb") as partition:
-        header = partition.read(40)
-        if len(header) != 40:
-            raise SystemExit(f"kernel partition has no FIT header: {source}")
-        magic, size = struct.unpack_from(">II", header)
-        if magic != 0xD00DFEED or not 40 <= size <= source.stat().st_size:
-            raise SystemExit(f"kernel partition has an invalid FIT extent: {source}")
+        try:
+            size = fit_size(partition.read(40), source.stat().st_size, str(source))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
         partition.seek(0)
         with output.open("wb") as image:
             remaining = size

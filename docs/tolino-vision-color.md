@@ -28,7 +28,8 @@ To use an update you already have, import it instead, then create without
 ```
 
 The importer accepts an extracted update directory, the update tar or Kobo's
-zip-wrapped update, and checks each file against the update's `sha2-256sums`.
+zip-wrapped update. It verifies each selected file against `sha2-256sums`.
+The manifest is required for archives and optional for an extracted directory.
 It selects these components and decompresses them into
 `firmware/tolino-vision-color/`:
 

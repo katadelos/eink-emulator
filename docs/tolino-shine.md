@@ -50,8 +50,9 @@ without `--firmware`:
 ```
 
 The importer accepts the update tar, Kobo's zip-wrapped update or an
-extracted update directory, and checks each file against the update's
-`sha2-256sums`. It refuses to overwrite an existing firmware directory.
+extracted update directory. It verifies the selected files against
+`sha2-256sums` in every archive and in directories that contain the manifest.
+Import requires a new firmware directory.
 
 ## Controls and networking
 
