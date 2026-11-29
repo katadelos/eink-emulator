@@ -131,8 +131,9 @@ python3 scripts/eink-checkpoint.py save build/checkpoints/pw3-gui
 python3 scripts/eink-checkpoint.py resume build/checkpoints/pw3-gui /tmp/pw3-run
 ```
 
-To run independent copies concurrently, assign different host SSH ports to
-each resumed copy:
+Each copy uses the host ports saved in the format 2 checkpoint manifest.
+Create a fresh capture for a machine previously saved in format 1. To run
+copies concurrently, assign different host SSH ports at resume:
 
 ```sh
 python3 scripts/eink-checkpoint.py resume build/checkpoints/pw3-gui /tmp/pw3-run-2 --headless --ssh-port 4222 --wifi-ssh-port 4223

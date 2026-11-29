@@ -86,29 +86,45 @@ def console_args(definition: dict[str, Any], runtime: RuntimePaths, options: Lau
     return command
 
 
-def network_args(network: dict[str, Any], options: LaunchOptions) -> list[str]:
+@dataclass(frozen=True)
+class HostForward:
+    netdev: str
+    port: int
+    guest_address: str
+    guest_port: int
+
+    def qemu_option(self, override: int | None = None) -> str:
+        host = port(self.port if override is None else override)
+        return f",hostfwd=tcp:127.0.0.1:{host}-{self.guest_address}:{self.guest_port}"
+
+
+def host_forwards(network: dict[str, Any], options: LaunchOptions) -> list[HostForward]:
+    rules = []
+    if usb := network.get("usb"):
+        telnet = usb["service"] == "telnet"
+        host = options.telnet_port if telnet else options.ssh_port
+        rules.append(HostForward("usb", port(host), "192.168.15.244", 23 if telnet else 22))
+    if network.get("wifi"):
+        host = options.wifi_ssh_port if usb else options.ssh_port
+        rules.append(HostForward("wifi", port(host), "", 22))
+    return rules
+
+
+def network_args(network: dict[str, Any], options: LaunchOptions, forwards: dict[str, str]) -> list[str]:
     command = []
     if wifi := network.get("wifi"):
-        ssh_port = port(options.wifi_ssh_port if "usb" in network else options.ssh_port)
         command.extend([
-            "-netdev", f"user,id=wifi,hostfwd=tcp:127.0.0.1:{ssh_port}-:22",
+            "-netdev", "user,id=wifi" + forwards["wifi"],
             "-global", f"{wifi['device']}.{wifi.get('netdev_property', 'netdev')}=wifi",
         ])
     if usb := network.get("usb"):
         controller = usb["device"]
-        if usb["service"] == "telnet":
-            forwarded_port = port(options.telnet_port)
-            guest_port = 23
-        else:
-            forwarded_port = port(options.ssh_port)
-            guest_port = 22
         command.extend([
             "-netdev",
             (
                 "user,id=usb,net=192.168.15.0/24,"
                 "host=192.168.15.201,dns=192.168.15.3,"
-                "dhcpstart=192.168.15.244,"
-                f"hostfwd=tcp:127.0.0.1:{forwarded_port}-192.168.15.244:{guest_port}"
+                "dhcpstart=192.168.15.244" + forwards["usb"]
             ),
             "-global", f"{controller}.netdev=usb",
             "-global", f"{controller}.mac=ee:19:00:00:00:00",
@@ -138,7 +154,8 @@ def display_args(headless: bool, vnc: str | None) -> list[str]:
 
 def launch_command(machine: Machine, definition: dict[str, Any], *, runtime: RuntimePaths,
                    options: LaunchOptions, disk: Path | None = None,
-                   firmware_dir: Path | None = None) -> tuple[list[str], dict[str, Path]]:
+                   firmware_dir: Path | None = None,
+                   forwards: dict[str, str] | None = None) -> tuple[list[str], dict[str, Path]]:
     """Build the command and return the host firmware files needed to run it."""
     if not machine.disk.is_file():
         raise ValueError(f"machine disk is missing: {machine.disk}")
@@ -183,5 +200,8 @@ def launch_command(machine: Machine, definition: dict[str, Any], *, runtime: Run
     command.extend(console_args(definition, runtime, options))
     if not definition.get("allow_reboot"):
         command.append("-no-reboot")
-    command.extend(network_args(definition["network"], options))
+    network = definition["network"]
+    if forwards is None:
+        forwards = {rule.netdev: rule.qemu_option() for rule in host_forwards(network, options)}
+    command.extend(network_args(network, options, forwards))
     return command, sources

@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -21,8 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from eink_emulator.checkpoint import plan_capture, prepare_bundle, qemu_version
-from eink_emulator.launch import display_args, port
+from eink_emulator.checkpoint import FORMAT, bundle_arguments, plan_capture, prepare_bundle, qemu_version
+from eink_emulator.launch import display_args
 from eink_emulator.qemu import QEMU_IMG, QEMU_SYSTEMS
 from eink_emulator.qmp import QMPClient, QMPError
 from eink_emulator.ssh_repair import repair_disk
@@ -38,7 +37,9 @@ def checked_path(value: str) -> Path:
 
 def read_bundle(bundle: Path, status: str) -> dict:
     manifest = json.loads((bundle / "checkpoint.json").read_text())
-    if manifest["format"] != 1 or manifest["status"] != status:
+    if manifest["format"] != FORMAT:
+        raise ValueError(f"checkpoint format {manifest['format']} is unsupported; create a new capture")
+    if manifest["status"] != status:
         raise ValueError(f"expected a {status} checkpoint bundle")
     return manifest
 
@@ -63,26 +64,9 @@ def launch(bundle: Path, runtime: Path, manifest: dict, args: argparse.Namespace
         raise ValueError("checkpoint requires the QEMU version recorded in checkpoint.json")
     if len(os.fsencode(runtime / "qmp.sock")) >= 100:
         raise ValueError("runtime directory is too long for a Unix socket; choose a shorter path")
-    command = [str(binary)] + [arg.format(
-        bundle=str(bundle), runtime=str(runtime), disk=str(runtime / "disk.qcow2")
-    ) for arg in manifest["arguments"]]
+    ports = {"ssh_port": args.ssh_port, "wifi_ssh_port": args.wifi_ssh_port} if resume else {}
+    command = [str(binary), *bundle_arguments(manifest, bundle, runtime, **ports)]
     if resume:
-        # The bundle records QEMU arguments. Override only the host side of its saved forwards.
-        for index, argument in enumerate(command[:-1]):
-            if argument != "-netdev":
-                continue
-            options = command[index + 1].split(",")
-            network = next((part[3:] for part in options if part.startswith("id=")), None)
-            host_port = {"usb": args.ssh_port, "wifi": args.wifi_ssh_port}.get(network)
-            if host_port is None:
-                continue
-            hostfwd = next((i for i, part in enumerate(options)
-                            if part.startswith("hostfwd=tcp:127.0.0.1:")), None)
-            if hostfwd is None:
-                raise ValueError(f"no SSH forwarding for {network} network")
-            options[hostfwd] = re.sub(r"^(hostfwd=tcp:127\.0\.0\.1:)\d+(-.*)$",
-                                      rf"\g<1>{port(host_port)}\g<2>", options[hostfwd])
-            command[index + 1] = ",".join(options)
         command = [argument for argument in command if argument != "-no-reboot"]
         if not args.allow_reboot:
             command.append("-no-reboot")
