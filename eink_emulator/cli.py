@@ -6,29 +6,26 @@ import argparse
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 from contextlib import nullcontext
-from datetime import datetime, timezone
 from pathlib import Path
 
-from .bases import ensure_base
-from .catalogue import load_catalogue, model_definition, parse_profile
+from .catalogue import load_catalogue, model_definition
 from .extensions import LocalCommand, discover_commands
 from .firmware import (
-    firmware_directory, firmware_for, firmware_source, import_package,
+    firmware_directory, firmware_source, import_package,
     install_version, installed_versions, inventory,
 )
 from .images import addons
+from .instances import create_machine, delete_machine, reset_machine
 from .launch import LaunchOptions, RuntimePaths, boot_firmware, display_args, drive_cache, launch_command
 from .qemu import QEMU_IMG, QEMU_SYSTEMS, build as build_qemu, require_qemu_tools
 from .qmp import QMPError, qmp_status
 from .ssh import LOGIN_KEY
 from .storage import (
-    base_families, create_overlay, disk_info, image_references, machine_directory,
-    open_files, read_machine, storage_lock, unused_bases, write_base, write_json,
+    base_families, disk_info, image_references,
+    open_files, read_machine, storage_lock, unused_bases, write_base,
 )
 from .workspace import BASES_ROOT, BUILD_ROOT, FIRMWARE_ROOT, MACHINES_ROOT, ROOT
 
@@ -48,39 +45,8 @@ def command_create(args: argparse.Namespace) -> None:
                              opkg_feed=args.opkg_feed, no_motd=args.no_motd)
     if addon_plan:
         definition["addons"] = addon_plan
-    profile = parse_profile(args.profile, definition)
-    target = machine_directory(args.name)
-    if target.exists():
-        fail(f"machine already exists: {args.name}")
-    version = install_version(args.model, definition, args.firmware) if args.firmware else None
-    artifacts = firmware_for(args.model, definition, version)
-    base, fingerprint = ensure_base(args.model, definition, artifacts)
-
-    MACHINES_ROOT.mkdir(parents=True, exist_ok=True)
-    temporary = MACHINES_ROOT / f".{args.name}.tmp-{os.getpid()}"
-    temporary.mkdir()
-    try:
-        disk = temporary / "disk.qcow2"
-        create_overlay(QEMU_IMG, disk, base)
-        manifest = {
-            "base": str(base.relative_to(ROOT)),
-            "created": datetime.now(timezone.utc).isoformat(),
-            "firmware_fingerprint": fingerprint,
-            "format": 1,
-            "model": args.model,
-            "name": args.name,
-        }
-        if addon_plan:
-            manifest["addons"] = addon_plan
-        if profile:
-            manifest["profile"] = profile
-        if version:
-            manifest["firmware_version"] = version
-        write_json(temporary / "machine.json", manifest)
-        temporary.replace(target)
-    finally:
-        if temporary.exists():
-            shutil.rmtree(temporary)
+    machine = create_machine(args.name, args.model, definition, profile=args.profile, firmware=args.firmware)
+    version = machine.firmware_version
     print(f"created {args.name} ({definition['description']}" + (f", firmware {version})" if version else ")"))
     print(f"run it with: eink run {args.name}")
     if addon_plan and addon_plan.get("jbsh"):
@@ -237,68 +203,19 @@ def prune_bases(paths: list[Path], *, dry_run: bool) -> None:
 
 
 def command_delete(args: argparse.Namespace) -> None:
-    directory = read_machine(args.name).directory
-    if directory.is_symlink():
-        fail(f"refusing to delete a symlinked machine directory: {directory}")
-    qmp = RuntimePaths.for_machine(directory).qmp
-    if qmp.exists() and qmp_status(qmp) is not None:
-        fail(f"machine is still running: {args.name}; stop it before deleting it")
-    references = image_references(ROOT, QEMU_IMG, excluding=directory.resolve())
-    files = [path for path in directory.rglob("*") if path.is_file()]
-    if any(path.resolve() in references for path in files):
-        fail(f"another disk depends on machine {args.name}; cannot delete it")
-    if open_files(files):
-        fail(f"machine files are still in use: {args.name}; stop it before deleting it")
-    bases = unused_bases(ROOT, references)
-    if not args.dry_run:
-        shutil.rmtree(directory)
+    bases = delete_machine(read_machine(args.name), dry_run=args.dry_run)
     print(f"{'would delete' if args.dry_run else 'deleted'} machine {args.name}")
     prune_bases(bases, dry_run=args.dry_run)
 
 
 def command_reset(args: argparse.Namespace) -> None:
     machine = read_machine(args.name)
-    directory = machine.directory
-    disk = machine.disk
-    if directory.is_symlink() or disk.is_symlink():
-        fail(f"refusing to reset a symlinked machine directory or disk: {args.name}")
-    if not disk.is_file():
-        fail(f"machine disk is missing: {disk}")
-    base_name = machine.base
-    base = ROOT / base_name
-    if not base.is_file():
-        fail(f"machine base is missing: {base}")
-    if not QEMU_IMG.is_file():
-        fail("QEMU image tool is not built; run eink build")
-    qmp = RuntimePaths.for_machine(directory).qmp
-    if qmp.exists() and qmp_status(qmp) is not None:
-        fail(f"machine is still running: {args.name}; stop it before resetting it")
-    if open_files([disk]):
-        fail(f"machine disk is still in use: {args.name}; stop it before resetting it")
-    # Exclude only the disk: snapshots inside this directory must also block
-    # replacement when they depend on the current overlay's contents.
-    references = image_references(ROOT, QEMU_IMG, excluding=disk)
-    if disk.resolve() in references:
-        fail(f"another disk depends on machine {args.name}; cannot reset it")
-    # Check the complete prepared-image chain, including with --dry-run.
-    subprocess.run([str(QEMU_IMG), "info", "--backing-chain", str(base)], check=True, stdout=subprocess.DEVNULL)
+    reset_machine(machine, dry_run=args.dry_run)
     if args.dry_run:
-        print(f"would reset {args.name} to {base_name}, discarding all guest changes")
-        return
-
-    fd, name = tempfile.mkstemp(prefix=".reset-", suffix=".qcow2", dir=directory)
-    os.close(fd)
-    temporary = Path(name)
-    try:
-        create_overlay(QEMU_IMG, temporary, base)
-        subprocess.run([str(QEMU_IMG), "check", "-q", "-f", "qcow2", str(temporary)], check=True)
-        if open_files([disk]):
-            fail(f"machine disk is still in use: {args.name}; stop it before resetting it")
-        temporary.replace(disk)
-    finally:
-        temporary.unlink(missing_ok=True)
-    print(f"reset {args.name} to its prepared image; all guest changes discarded")
-    print(f"run it with: eink run {args.name}")
+        print(f"would reset {args.name} to {machine.base}, discarding all guest changes")
+    else:
+        print(f"reset {args.name} to its prepared image; all guest changes discarded")
+        print(f"run it with: eink run {args.name}")
 
 
 def command_images(args: argparse.Namespace) -> None:

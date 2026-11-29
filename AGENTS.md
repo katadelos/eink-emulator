@@ -193,8 +193,10 @@ automatically when builder code changes. Note version-specific changes in
 
 - `models.json`: model catalogue (QEMU machine, firmware roles,
   `ftvdb_package`, `recovery_import`)
-- `eink_emulator/cli.py`: commands. `eink_emulator/ftvdb.py`: release lookup
-  and download
+- `eink_emulator/cli.py` defines the commands. `eink_emulator/instances.py` manages
+  saved machines and `eink_emulator/launch.py` builds QEMU arguments.
+- `eink_emulator/firmware.py` selects and imports firmware.
+  `eink_emulator/ftvdb.py` looks up Kindle releases and downloads updates.
 - `eink_emulator/images/`: per-family disk builders.
   `guest-overrides/`: files installed into guests
 - `firmware/MODEL/`: manual firmware. `firmware/versions/MODEL/VERSION/`:
