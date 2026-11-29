@@ -41,7 +41,7 @@ def make_mbr(partitions) -> bytes:
             sectors,
         )
         offset = 446 + index * 16
-        mbr[offset:offset + 16] = entry
+        mbr[offset : offset + 16] = entry
     mbr[510:512] = b"\x55\xaa"
     return bytes(mbr)
 
@@ -54,8 +54,7 @@ def write_blank_local_partition(disk, output_offset: int) -> None:
         #   mkfs.ext3 -F -L LocalVars $local
         #   tune2fs -c 0 -i 0 $local
         subprocess.run(
-            [find_tool("mke2fs"), "-q", "-t", "ext3", "-F", "-L", "LocalVars",
-             image.name],
+            [find_tool("mke2fs"), "-q", "-t", "ext3", "-F", "-L", "LocalVars", image.name],
             check=True,
         )
         subprocess.run(
@@ -105,11 +104,24 @@ def write_userstore(disk, output_offset: int, sectors: int) -> None:
     boot = bytearray(SECTOR_SIZE)
     boot[0:3] = b"\xeb\x58\x90"
     boot[3:11] = b"mkdosfs\0"
-    struct.pack_into("<HBHBHHBHHHII", boot, 11,
-                     SECTOR_SIZE, sectors_per_cluster, reserved, fat_count,
-                     0, 0, 0xF8, 0, 32, 64, 0, fat_sectors)
-    struct.pack_into("<IHHIHH", boot, 36,
-                     sectors_per_fat, 0, 0, 2, 1, 6)
+    struct.pack_into(
+        "<HBHBHHBHHHII",
+        boot,
+        11,
+        SECTOR_SIZE,
+        sectors_per_cluster,
+        reserved,
+        fat_count,
+        0,
+        0,
+        0xF8,
+        0,
+        32,
+        64,
+        0,
+        fat_sectors,
+    )
+    struct.pack_into("<IHHIHH", boot, 36, sectors_per_fat, 0, 0, 2, 1, 6)
     boot[66] = 0x29
     struct.pack_into("<I", boot, 67, 0x61B4AEE5)
     boot[71:82] = b"Kindle     "
@@ -135,7 +147,7 @@ def lfn_checksum(short_name: bytes) -> int:
 def lfn_entries(name: str, short_name: bytes) -> list[bytes]:
     """Return VFAT long-name entries in their on-disk order."""
     chars = list(name.encode("utf-16le"))
-    code_units = [chars[i:i + 2] for i in range(0, len(chars), 2)]
+    code_units = [chars[i : i + 2] for i in range(0, len(chars), 2)]
     code_units.append([0, 0])
     while len(code_units) % 13:
         code_units.append([0xFF, 0xFF])
@@ -144,7 +156,7 @@ def lfn_entries(name: str, short_name: bytes) -> list[bytes]:
     entries = []
     count = len(code_units) // 13
     for ordinal in range(count, 0, -1):
-        chunk = code_units[(ordinal - 1) * 13:ordinal * 13]
+        chunk = code_units[(ordinal - 1) * 13 : ordinal * 13]
         entry = bytearray(32)
         entry[0] = ordinal | (0x40 if ordinal == count else 0)
         entry[11] = 0x0F
@@ -157,8 +169,7 @@ def lfn_entries(name: str, short_name: bytes) -> list[bytes]:
     return entries
 
 
-def fat_dir_entry(short_name: bytes, attributes: int, cluster: int,
-                  size: int = 0) -> bytes:
+def fat_dir_entry(short_name: bytes, attributes: int, cluster: int, size: int = 0) -> bytes:
     entry = bytearray(32)
     entry[0:11] = short_name
     entry[11] = attributes
@@ -181,16 +192,16 @@ def build_epdc_waveform() -> bytes:
         struct.pack_into("<QQ", body, table, sequence, sequence)
     struct.pack_into("<II", body, sequence, 4, 0)
     header = bytearray(0x30)
-    header[0x08:0x0c] = b"QEMU"
+    header[0x08:0x0C] = b"QEMU"
     header[0x10] = 0x07  # Standard Lab126 update mode mapping.
-    header[0x14] = 0x3c
+    header[0x14] = 0x3C
     header[0x20:0x24] = b"\x33\0\0\x01"
     header[0x25:0x27] = bytes((modes - 1, ranges - 1))
-    header[0x28:0x2a] = b"\xff\xfc"
+    header[0x28:0x2A] = b"\xff\xfc"
     waveform = header + bytes((0, 40, 60)) + body
     struct.pack_into("<I", waveform, 4, len(waveform))
-    waveform[0x1f] = sum(waveform[0x08:0x1f]) & 255
-    waveform[0x2f] = sum(waveform[0x20:0x2f]) & 255
+    waveform[0x1F] = sum(waveform[0x08:0x1F]) & 255
+    waveform[0x2F] = sum(waveform[0x20:0x2F]) & 255
     struct.pack_into("<I", waveform, 0, zlib.crc32(waveform))
     return gzip.compress(waveform, mtime=0)
 
@@ -211,12 +222,24 @@ def write_waveform_store(disk, output_offset: int) -> None:
     boot = bytearray(sector_size)
     boot[0:3] = b"\xeb\x58\x90"
     boot[3:11] = b"mkdosfs\0"
-    struct.pack_into("<HBHBHHBHHHII", boot, 11,
-                     sector_size, sectors_per_cluster, reserved, fat_count,
-                     0, 0, 0xF8, 0, 16, 0, WAVEFORM_STORE_OFFSET // sector_size,
-                     total_sectors)
-    struct.pack_into("<IHHIHH", boot, 36,
-                     sectors_per_fat, 0, 0, 2, 1, 6)
+    struct.pack_into(
+        "<HBHBHHBHHHII",
+        boot,
+        11,
+        sector_size,
+        sectors_per_cluster,
+        reserved,
+        fat_count,
+        0,
+        0,
+        0xF8,
+        0,
+        16,
+        0,
+        WAVEFORM_STORE_OFFSET // sector_size,
+        total_sectors,
+    )
+    struct.pack_into("<IHHIHH", boot, 36, sectors_per_fat, 0, 0, 2, 1, 6)
     boot[64] = 0x80
     boot[66] = 0x29
     struct.pack_into("<I", boot, 67, 0x57464D31)
@@ -235,7 +258,7 @@ def write_waveform_store(disk, output_offset: int) -> None:
     marker_short = b"DONT_E~1   "
     root_entries.extend(lfn_entries("DONT_ERASE_WFM", marker_short))
     root_entries.append(fat_dir_entry(marker_short, 0x20, 0))
-    root[0:32 * len(root_entries)] = b"".join(root_entries)
+    root[0 : 32 * len(root_entries)] = b"".join(root_entries)
 
     directory = bytearray(cluster_size)
     waveform_short = b"QEMU_W~1GZ "
@@ -245,7 +268,7 @@ def write_waveform_store(disk, output_offset: int) -> None:
         *lfn_entries("QEMU_SYNTHETIC.wrf.gz", waveform_short),
         fat_dir_entry(waveform_short, 0x20, 4, len(payload)),
     ]
-    directory[0:32 * len(entries)] = b"".join(entries)
+    directory[0 : 32 * len(entries)] = b"".join(entries)
 
     disk.seek(output_offset)
     disk.write(b"\0" * WAVEFORM_STORE_SIZE)
@@ -260,7 +283,9 @@ def write_waveform_store(disk, output_offset: int) -> None:
     disk.write(payload)
 
 
-def build(output: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+def build(
+    output: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path
+) -> None:
     board = definition["builder"]
     if board == "oasis-duet":
         rootfs.prepare_oasis(prepared)
@@ -282,7 +307,10 @@ def build(output: Path, artifacts: dict[str, Path], definition: dict[str, Any], 
     ]
     if KERNEL_OFFSET + kernel.stat().st_size > DIAGS_KERNEL_OFFSET:
         raise ValueError("kernel overlaps the diagnostics-kernel slot")
-    if diagnostics_kernel and DIAGS_KERNEL_OFFSET + diagnostics_kernel.stat().st_size > root_start * SECTOR_SIZE:
+    if (
+        diagnostics_kernel
+        and DIAGS_KERNEL_OFFSET + diagnostics_kernel.stat().st_size > root_start * SECTOR_SIZE
+    ):
         raise ValueError("diagnostics kernel overlaps the partition-1 boundary")
     if prepared.stat().st_size > root_sectors * SECTOR_SIZE:
         raise ValueError("rootfs exceeds the selected layout's p1")

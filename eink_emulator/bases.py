@@ -26,12 +26,18 @@ def builder_inputs(builder: ImageBuilder) -> Iterator[Path]:
     directories.extend(ROOT / "guest-additions" / group for group in builder.additions)
     for directory in directories:
         for path in directory.rglob("*"):
-            if (path.is_file() and path.suffix.lower() != ".md" and path.name != "LICENSE"
-                    and not path.is_relative_to(addons.DOWNLOADS)):
+            if (
+                path.is_file()
+                and path.suffix.lower() != ".md"
+                and path.name != "LICENSE"
+                and not path.is_relative_to(addons.DOWNLOADS)
+            ):
                 yield path
 
 
-def fingerprint_image(builder: ImageBuilder, definition: dict[str, Any], artifacts: dict[str, Path]) -> str:
+def fingerprint_image(
+    builder: ImageBuilder, definition: dict[str, Any], artifacts: dict[str, Path]
+) -> str:
     digest = hashlib.sha256(json.dumps(definition, sort_keys=True).encode())
     inputs = set(builder_inputs(builder))
     if "ssh_authorized_keys" in artifacts:
@@ -48,8 +54,9 @@ def fingerprint_image(builder: ImageBuilder, definition: dict[str, Any], artifac
     return digest.hexdigest()
 
 
-def ensure_base(model: str, definition: dict[str, Any], artifacts: dict[str, Path],
-                builder: ImageBuilder) -> tuple[Path, str]:
+def ensure_base(
+    model: str, definition: dict[str, Any], artifacts: dict[str, Path], builder: ImageBuilder
+) -> tuple[Path, str]:
     if definition["network"].get("usb", {}).get("service") == "ssh":
         artifacts = artifacts | {"ssh_authorized_keys": ensure_login_key()}
     fingerprint = fingerprint_image(builder, definition, artifacts)
@@ -68,11 +75,14 @@ def ensure_base(model: str, definition: dict[str, Any], artifacts: dict[str, Pat
         families = base_families(ROOT, QEMU_IMG, model=model)
         parents = families.get((model, raw.stat().st_size), [])
         write_base(QEMU_IMG, raw, "raw", base, backing=parents[0] if parents else None)
-    write_json(metadata, {
-        "created": datetime.now(timezone.utc).isoformat(),
-        "firmware": {role: path.name for role, path in sorted(artifacts.items())},
-        "fingerprint": fingerprint,
-        "format": "qcow2",
-        "model": model,
-    })
+    write_json(
+        metadata,
+        {
+            "created": datetime.now(timezone.utc).isoformat(),
+            "firmware": {role: path.name for role, path in sorted(artifacts.items())},
+            "fingerprint": fingerprint,
+            "format": "qcow2",
+            "model": model,
+        },
+    )
     return base, fingerprint

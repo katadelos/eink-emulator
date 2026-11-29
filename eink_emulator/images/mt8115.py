@@ -1,4 +1,5 @@
 """Compose MT8115 development storage from immutable imported firmware."""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,14 +23,18 @@ def patch_langpicker(contents: str) -> str:
     command = "      lipc-set-prop com.lab126.powerd flStartup 1\n"
     if contents.count(command) != 1:
         raise SystemExit("stock MT8115 langpicker powerd startup call was not found exactly once")
-    return contents.replace(command, (
-        "      # QEMU: powerd may still be publishing its properties under TCG.\n"
-        "      timeout 60 sh -c '\n"
-        "        until lipc-set-prop com.lab126.powerd flStartup 1; do\n"
-        "          sleep 1\n"
-        "        done\n"
-        "      '\n"
-    ), 1)
+    return contents.replace(
+        command,
+        (
+            "      # QEMU: powerd may still be publishing its properties under TCG.\n"
+            "      timeout 60 sh -c '\n"
+            "        until lipc-set-prop com.lab126.powerd flStartup 1; do\n"
+            "          sleep 1\n"
+            "        done\n"
+            "      '\n"
+        ),
+        1,
+    )
 
 
 def _fdt_property(blob: bytes, path: str, name: str) -> tuple[int, int, bytes]:
@@ -53,8 +58,8 @@ def _fdt_property(blob: bytes, path: str, name: str) -> tuple[int, int, bytes]:
             length, string_offset = struct.unpack_from(">2I", blob, offset)
             offset += 8
             key_start = strings + string_offset
-            key = blob[key_start:blob.index(b"\0", key_start)].decode()
-            value = blob[offset:offset + length]
+            key = blob[key_start : blob.index(b"\0", key_start)].decode()
+            value = blob[offset : offset + length]
             offset = (offset + length + 3) & ~3
             if "/".join(stack) == path and key == name:
                 return start, offset, value
@@ -68,10 +73,14 @@ def _fdt_property(blob: bytes, path: str, name: str) -> tuple[int, int, bytes]:
 def _fdt_replace(blob: bytes, path: str, name: str, value: bytes) -> bytes:
     start, end, _ = _fdt_property(blob, path, name)
     header = list(struct.unpack_from(">10I", blob))
-    replacement = (struct.pack(">2I", 3, len(value)) + blob[start + 8:start + 12]
-                   + value + b"\0" * (-len(value) % 4))
+    replacement = (
+        struct.pack(">2I", 3, len(value))
+        + blob[start + 8 : start + 12]
+        + value
+        + b"\0" * (-len(value) % 4)
+    )
     delta = len(replacement) - (end - start)
-    output = bytearray(blob[:start] + replacement + blob[end:header[1]])
+    output = bytearray(blob[:start] + replacement + blob[end : header[1]])
     header[1] += delta
     header[9] += delta
     for index in (2, 3, 4):
@@ -128,7 +137,9 @@ def initialize_factory_data(image: Path, layout: dict[str, tuple[int, int]]) -> 
     bellatrix.initialize_miscdata(image, layout)
 
 
-def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+def build(
+    image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path
+) -> None:
     platform = definition["image_platform"]
     original_rootfs = artifacts["rootfs"]
     if platform not in PLATFORM_NAMESPACES:
@@ -141,24 +152,35 @@ def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], p
         if stream.read(4) != b"AVBf":
             raise ValueError(f"{platform} rootfs is missing its stock AVB footer")
     layout = gpt.create_image(
-        image, 8 * 1024**3, partitions=partitions(rootfs_size),
+        image,
+        8 * 1024**3,
+        partitions=partitions(rootfs_size),
         namespace=PLATFORM_NAMESPACES[platform],
     )
     write_partition(image, layout, "firmware", artifacts["aux_firmware"])
     with tempfile.TemporaryDirectory(
-        prefix=".mt8115-prepared-", dir=image.parent,
+        prefix=".mt8115-prepared-",
+        dir=image.parent,
     ) as temporary:
         prepared_boot = Path(temporary) / "boot.img"
         rootfs.prepare_offline_setup(prepared)
         rootfs.transform_file(
-            prepared, "/etc/shadow", "0100600", rootfs.blank_root_password,
+            prepared,
+            "/etc/shadow",
+            "0100600",
+            rootfs.blank_root_password,
         )
         rootfs.replace_file(
-            prepared, rootfs.OVERRIDES / "bellatrix3/console.conf",
-            "/etc/upstart/console.conf", "0100644",
+            prepared,
+            rootfs.OVERRIDES / "bellatrix3/console.conf",
+            "/etc/upstart/console.conf",
+            "0100644",
         )
         rootfs.transform_file(
-            prepared, "/etc/upstart/langpicker.conf", "0100644", patch_langpicker,
+            prepared,
+            "/etc/upstart/langpicker.conf",
+            "0100644",
+            patch_langpicker,
         )
         rootfs.prepare_usb_network(prepared, mass_storage=False)
         prepare_boot(artifacts["boot_image"], prepared_boot)
@@ -167,11 +189,14 @@ def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], p
     # Emulator-specific stimulus, clearly named and reproducible.
     waveform_directory = image.parent / "synthetic-waveform"
     waveform = scribe_waveform.write_waveform(
-        waveform_directory, product=platform.removeprefix("plat"),
+        waveform_directory,
+        product=platform.removeprefix("plat"),
     )
     waveform_image = image.with_suffix(".waveform.img")
     scribe_waveform_partition.build(
-        waveform_image, waveform, partition_start=layout["wfm"][0],
+        waveform_image,
+        waveform,
+        partition_start=layout["wfm"][0],
     )
     write_partition(image, layout, "wfm", waveform_image)
     initialize_factory_data(image, layout)

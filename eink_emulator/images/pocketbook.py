@@ -181,9 +181,17 @@ BOARDS = {
         factory_state=0x3AC10E17,
         raw_settings=(
             (0x203, b"E50602"),
-            (0x80000 - 16, ntx_record(build_ntx_hwconfig(
-                pcb=18, keypad=3, panel=3, gsensor=2,
-            ))),
+            (
+                0x80000 - 16,
+                ntx_record(
+                    build_ntx_hwconfig(
+                        pcb=18,
+                        keypad=3,
+                        panel=3,
+                        gsensor=2,
+                    )
+                ),
+            ),
         ),
         factory_tar_excludes=(),
         factory_directories=("Photo",),
@@ -197,9 +205,19 @@ BOARDS = {
         logo_depth=8,
         secure_pbpk_mode="040755",
         factory_state=0x3AC10E17,
-        raw_settings=((0x80000 - 16, ntx_record(build_ntx_hwconfig(
-            pcb=16, keypad=8, panel=0, gsensor=0,
-        ))),),
+        raw_settings=(
+            (
+                0x80000 - 16,
+                ntx_record(
+                    build_ntx_hwconfig(
+                        pcb=16,
+                        keypad=8,
+                        panel=0,
+                        gsensor=0,
+                    )
+                ),
+            ),
+        ),
         factory_tar_excludes=(),
         factory_directories=(),
         waveform_file="",
@@ -207,11 +225,13 @@ BOARDS = {
     "pocketbook-613": Board(
         update_model=b"PocketBook613",
         layout=MX50_LAYOUT,
-        logo_sources={6: {
-            "logo_header": "misc/logo_header.bin",
-            "boot_logo": "misc/bootlogo_613_rot270.bmp",
-            "low_battery_logo": "misc/battery_low_rot270.bmp",
-        }},
+        logo_sources={
+            6: {
+                "logo_header": "misc/logo_header.bin",
+                "boot_logo": "misc/bootlogo_613_rot270.bmp",
+                "low_battery_logo": "misc/battery_low_rot270.bmp",
+            }
+        },
         logo_dimensions=(800, 600),
         logo_depth=8,
         secure_pbpk_mode="040755",
@@ -310,7 +330,9 @@ def validate_firmware(artifacts: dict[str, Path], *, model: str) -> None:
     validate_uimage(artifacts["kernel"])
     if artifacts["kernel"].stat().st_size > layout.kernel_size:
         raise ValueError("PocketBook kernel exceeds its raw boot region")
-    validate_filesystems(artifacts, root_size=layout.partitions[0][1], app_size=layout.partitions[1][1])
+    validate_filesystems(
+        artifacts, root_size=layout.partitions[0][1], app_size=layout.partitions[1][1]
+    )
     for role in layout.logo_offsets.keys() & artifacts.keys():
         validate_logo(role, artifacts[role].read_bytes(), board)
 
@@ -322,18 +344,25 @@ def validate_logo(role: str, data: bytes, board: Board) -> None:
         return
     if len(data) < 54 or data[:2] != b"BM":
         raise ValueError(f"PocketBook {role} must be a BMP image")
-    size, = struct.unpack_from("<I", data, 2)
+    (size,) = struct.unpack_from("<I", data, 2)
     width, height, planes, depth, compression = struct.unpack_from("<iiHHI", data, 18)
-    if (size != len(data) or len(data) > board.layout.logo_limit or
-            (width, height, planes, depth, compression) !=
-            (*board.logo_dimensions, 1, board.logo_depth, 0)):
+    if (
+        size != len(data)
+        or len(data) > board.layout.logo_limit
+        or (width, height, planes, depth, compression)
+        != (*board.logo_dimensions, 1, board.logo_depth, 0)
+    ):
         expected_width, expected_height = board.logo_dimensions
-        raise ValueError(f"PocketBook {role} must be a complete "
-                         f"{expected_width}x{expected_height} {board.logo_depth}-bit BMP")
+        raise ValueError(
+            f"PocketBook {role} must be a complete "
+            f"{expected_width}x{expected_height} {board.logo_depth}-bit BMP"
+        )
 
 
 def extract_logos(
-    script: bytes, destination: Path, members: dict[str, str],
+    script: bytes,
+    destination: Path,
+    members: dict[str, str],
     board: Board,
 ) -> dict[str, Path]:
     """Read named original logo assets without executing the update script."""
@@ -367,11 +396,15 @@ def prepare_root(source: Path, output: Path, board: Board) -> None:
         with tempfile.NamedTemporaryFile(prefix="pocketbook-rgb-waveform-") as waveform:
             waveform.write(build_rgb_waveform())
             waveform.flush()
-            rootfs.run_many(output, [
-                "mkdir /lib/firmware/imx",
-                f'write "{waveform.name}" {board.waveform_file}',
-                f"set_inode_field {board.waveform_file} mode 0100644",
-            ], writable=True)
+            rootfs.run_many(
+                output,
+                [
+                    "mkdir /lib/firmware/imx",
+                    f'write "{waveform.name}" {board.waveform_file}',
+                    f"set_inode_field {board.waveform_file} mode 0100644",
+                ],
+                writable=True,
+            )
     exclusions = "".join(f" --exclude={name}" for name in board.factory_tar_excludes)
     directories = " ".join(f"/mnt/ext1/{name}" for name in board.factory_directories)
     make_directories = f"    mkdir -p {directories} || exit 1\n" if directories else ""
@@ -380,18 +413,20 @@ def prepare_root(source: Path, output: Path, board: Board) -> None:
         marker = "\n#RUNNING AP\n"
         if contents.count(marker) != 1:
             raise ValueError("PocketBook rootfs has an unexpected startup script")
-        return contents.replace(marker, (
-            "\n# Install the bundled factory content on a fresh user partition.\n"
-            f"mount -t vfat -o rw,umask=0000,iocharset=utf8 {board.layout.user_device} /mnt/ext1 || exit 1\n"
-            "if [ ! -f /mnt/ext1/system/.qemu-factory-content ]; then\n"
-            f"    tar xzf /ebrmain/fsimage.tar.gz{exclusions} -C /mnt/ext1 || exit 1\n"
-            + make_directories
-            + "    sync\n"
-            "    touch /mnt/ext1/system/.qemu-factory-content || exit 1\n"
-            "    sync\n"
-            "fi\n"
-            + marker
-        ))
+        return contents.replace(
+            marker,
+            (
+                "\n# Install the bundled factory content on a fresh user partition.\n"
+                f"mount -t vfat -o rw,umask=0000,iocharset=utf8 {board.layout.user_device} /mnt/ext1 || exit 1\n"
+                "if [ ! -f /mnt/ext1/system/.qemu-factory-content ]; then\n"
+                f"    tar xzf /ebrmain/fsimage.tar.gz{exclusions} -C /mnt/ext1 || exit 1\n"
+                + make_directories
+                + "    sync\n"
+                "    touch /mnt/ext1/system/.qemu-factory-content || exit 1\n"
+                "    sync\n"
+                "fi\n" + marker
+            ),
+        )
 
     rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", seed_userstore)
 
@@ -402,15 +437,21 @@ def build_waveform() -> bytes:
     # Four modes share one temperature range and one neutral transition frame.
     waveform = bytearray(0x5E)
     fields = {
-        0x08: b"QEMU", 0x0C: bytes((1, 3)), 0x10: bytes((1, 1)),
-        0x13: bytes((0x15, 0x3C, 0x33)), 0x17: b"\x50", 0x1C: b"\x33",
-        0x20: bytes((0x3A, 0, 0, 1)), 0x25: bytes((3, 1)),
-        0x28: bytes((0xFF, 0xFC)), 0x30: bytes((0, 35, 35)),
+        0x08: b"QEMU",
+        0x0C: bytes((1, 3)),
+        0x10: bytes((1, 1)),
+        0x13: bytes((0x15, 0x3C, 0x33)),
+        0x17: b"\x50",
+        0x1C: b"\x33",
+        0x20: bytes((0x3A, 0, 0, 1)),
+        0x25: bytes((3, 1)),
+        0x28: bytes((0xFF, 0xFC)),
+        0x30: bytes((0, 35, 35)),
         0x33: bytes((5, 0, 0, 0, 0, 0, 5)),
         0x5A: bytes((0, 63, 0xFF, 62)),
     }
     for offset, value in fields.items():
-        waveform[offset:offset + len(value)] = value
+        waveform[offset : offset + len(value)] = value
     struct.pack_into("<I", waveform, 4, len(waveform))
     for mode in range(4):
         # 24-bit pointers followed by their additive checksum.
@@ -434,7 +475,7 @@ def build_mx6sl_waveform() -> bytes:
 
     def pointer(offset: int, value: int) -> None:
         encoded = value.to_bytes(3, "little")
-        waveform[offset:offset + 4] = encoded + bytes((sum(encoded) & 0xFF,))
+        waveform[offset : offset + 4] = encoded + bytes((sum(encoded) & 0xFF,))
 
     for mode in range(4):
         table = 0x50 + mode * 8
@@ -487,19 +528,35 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     secure = output.with_name("secure.img")
     with secure.open("wb") as stream:
         stream.truncate(partitions[2][1])
-    subprocess.run([
-        str(rootfs.find_debugfs().with_name("mke2fs")), "-q", "-F", "-t", "ext3",
-        "-O", "none,has_journal", "-L", "secure", str(secure),
-    ], check=True)
+    subprocess.run(
+        [
+            str(rootfs.find_debugfs().with_name("mke2fs")),
+            "-q",
+            "-F",
+            "-t",
+            "ext3",
+            "-O",
+            "none,has_journal",
+            "-L",
+            "secure",
+            str(secure),
+        ],
+        check=True,
+    )
     # Match the original update's S49-fix-secure-chmod.sh for sreader (102).
     secure_commands = ["mkdir /pbpk", "mkdir /runonce"]
-    for directory, mode in (("/", "040770"), ("/pbpk", board.secure_pbpk_mode),
-                            ("/runonce", "040755")):
-        secure_commands.extend([
-            f"set_inode_field {directory} uid 102",
-            f"set_inode_field {directory} gid 102",
-            f"set_inode_field {directory} mode {mode}",
-        ])
+    for directory, mode in (
+        ("/", "040770"),
+        ("/pbpk", board.secure_pbpk_mode),
+        ("/runonce", "040755"),
+    ):
+        secure_commands.extend(
+            [
+                f"set_inode_field {directory} uid 102",
+                f"set_inode_field {directory} gid 102",
+                f"set_inode_field {directory} mode {mode}",
+            ]
+        )
     # Stock monitors require identity-dependent callback state omitted by OTA
     # updates. PB613/PB623 use an empty IOC serial plus QEMU's MMC CID 0xdeadbeef;
     # PB512/PB611/PB622 use the modeled 20 zero serial, without the MMC term.
@@ -507,19 +564,29 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     with tempfile.NamedTemporaryFile(prefix=f"{model}-factory-state-") as state:
         state.write(struct.pack("<I", board.factory_state))
         state.flush()
-        secure_commands.extend([
-            f'write "{state.name}" /.freezestatus',
-            "set_inode_field /.freezestatus uid 102",
-            "set_inode_field /.freezestatus gid 102",
-            "set_inode_field /.freezestatus mode 0100660",
-        ])
+        secure_commands.extend(
+            [
+                f'write "{state.name}" /.freezestatus',
+                "set_inode_field /.freezestatus uid 102",
+                "set_inode_field /.freezestatus gid 102",
+                "set_inode_field /.freezestatus mode 0100660",
+            ]
+        )
         rootfs.run_many(secure, secure_commands, writable=True)
 
     mbr = bytearray(SECTOR_SIZE)
     for index, (offset, size, kind) in enumerate(partitions):
-        struct.pack_into("<B3sB3sII", mbr, 446 + index * 16,
-                         0, b"\xfe\xff\xff", kind, b"\xfe\xff\xff",
-                         offset // SECTOR_SIZE, size // SECTOR_SIZE)
+        struct.pack_into(
+            "<B3sB3sII",
+            mbr,
+            446 + index * 16,
+            0,
+            b"\xfe\xff\xff",
+            kind,
+            b"\xfe\xff\xff",
+            offset // SECTOR_SIZE,
+            size // SECTOR_SIZE,
+        )
     mbr[510:512] = b"\x55\xaa"
     with atomic_output(output) as temporary, temporary.open("w+b") as disk:
         disk.truncate(layout.disk_size)
@@ -554,5 +621,9 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
             disk.write(build_mx6sl_waveform())
         else:
             disk.write(build_waveform())
-        write_userstore(disk, start=partitions[3][0] // SECTOR_SIZE,
-                        end=layout.disk_size // SECTOR_SIZE, label=b"POCKETBOOK ")
+        write_userstore(
+            disk,
+            start=partitions[3][0] // SECTOR_SIZE,
+            end=layout.disk_size // SECTOR_SIZE,
+            label=b"POCKETBOOK ",
+        )

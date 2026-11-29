@@ -27,17 +27,21 @@ def configure() -> None:
     for variable, candidate in (("AR", "/usr/bin/ar"), ("RANLIB", "/usr/bin/ranlib")):
         if Path(candidate).is_file():
             environment[variable] = candidate
-    run([
-        "./configure",
-        "--target-list=arm-softmmu,aarch64-softmmu",
-        "--disable-docs",
-        "--disable-werror",
-        "--enable-slirp",
-        "--disable-pvg",
-        "-Dforce_fallback_for=slirp",
-        "-Dqom_cast_debug=false",
-        "-Db_lto=true",
-    ], cwd=QEMU_ROOT, env=environment)
+    run(
+        [
+            "./configure",
+            "--target-list=arm-softmmu,aarch64-softmmu",
+            "--disable-docs",
+            "--disable-werror",
+            "--enable-slirp",
+            "--disable-pvg",
+            "-Dforce_fallback_for=slirp",
+            "-Dqom_cast_debug=false",
+            "-Db_lto=true",
+        ],
+        cwd=QEMU_ROOT,
+        env=environment,
+    )
 
 
 def sign_macos_binaries() -> None:

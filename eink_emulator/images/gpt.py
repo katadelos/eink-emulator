@@ -56,26 +56,50 @@ def write_tables(disk: BinaryIO, sectors: int, disk_guid: uuid.UUID, entries: by
         disk.write(entries)
 
 
-def write_layout(disk: BinaryIO, sectors: int, layout: dict[str, tuple[int, int]], *,
-                 namespace: str, partition_guids: dict[str, uuid.UUID] | None = None) -> None:
+def write_layout(
+    disk: BinaryIO,
+    sectors: int,
+    layout: dict[str, tuple[int, int]],
+    *,
+    namespace: str,
+    partition_guids: dict[str, uuid.UUID] | None = None,
+) -> None:
     prefix = f"eink-emulator-{namespace}"
     entries = bytearray(ENTRY_COUNT * ENTRY_SIZE)
     for index, (name, (start, count)) in enumerate(layout.items()):
-        identity = (partition_guids or {}).get(name) or uuid.uuid5(uuid.NAMESPACE_DNS, f"{prefix}-{name}")
-        struct.pack_into("<16s16sQQQ72s", entries, index * ENTRY_SIZE, LINUX_FS.bytes_le,
-                         identity.bytes_le, start, start + count - 1, 0, name.encode("utf-16-le"))
+        identity = (partition_guids or {}).get(name) or uuid.uuid5(
+            uuid.NAMESPACE_DNS, f"{prefix}-{name}"
+        )
+        struct.pack_into(
+            "<16s16sQQQ72s",
+            entries,
+            index * ENTRY_SIZE,
+            LINUX_FS.bytes_le,
+            identity.bytes_le,
+            start,
+            start + count - 1,
+            0,
+            name.encode("utf-16-le"),
+        )
 
     mbr = bytearray(SECTOR_SIZE)
-    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\x02\0", 0xEE, b"\xff\xff\xff",
-                               1, min(sectors - 1, 0xffffffff))
+    mbr[446:462] = struct.pack(
+        "<B3sB3sII", 0, b"\0\x02\0", 0xEE, b"\xff\xff\xff", 1, min(sectors - 1, 0xFFFFFFFF)
+    )
     mbr[510:] = b"\x55\xaa"
     disk.seek(0)
     disk.write(mbr)
     write_tables(disk, sectors, uuid.uuid5(uuid.NAMESPACE_DNS, prefix), entries)
 
 
-def create_image(path: Path, size: int, *, partitions: list[tuple[str, int]],
-                 namespace: str, user_partition: str = "userstore") -> dict[str, tuple[int, int]]:
+def create_image(
+    path: Path,
+    size: int,
+    *,
+    partitions: list[tuple[str, int]],
+    namespace: str,
+    user_partition: str = "userstore",
+) -> dict[str, tuple[int, int]]:
     """Place the fixed-size partitions from sector 2048 and give the remainder to the user."""
     sectors = size // SECTOR_SIZE
     cursor = 2048

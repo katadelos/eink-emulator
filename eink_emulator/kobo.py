@@ -23,7 +23,10 @@ from .images import rootfs, tolino
 CDN = "https://ereaderfiles.kobo.com/firmwares/kobo12"
 TOLINO_RELEASES = (
     Release(
-        "5.12.232736", 232736, "2025-10", "",
+        "5.12.232736",
+        232736,
+        "2025-10",
+        "",
         (f"{CDN}/Oct2025/tolino-qt6-update-5.12.232736/update.tar",),
         sha256="814664e649dfbfbdf85bcfa2bbcc726d0698f81b464c9f8adc1b292c5b2dac37",
     ),
@@ -62,8 +65,9 @@ def stage_update(package: Path, directory: Path, names: set[str]) -> None:
 def read_manifest(path: Path, zstd: str) -> dict[str, str]:
     contents = path.read_bytes()
     if contents.startswith(b"\x28\xb5\x2f\xfd"):
-        contents = subprocess.run([zstd, "-dq", "--stdout"], input=contents,
-                                  check=True, capture_output=True).stdout
+        contents = subprocess.run(
+            [zstd, "-dq", "--stdout"], input=contents, check=True, capture_output=True
+        ).stdout
     manifest = {}
     for line in contents.decode().splitlines():
         digest, _, name = line.partition("\t")
@@ -78,8 +82,13 @@ def extract_firmware(package: Path, prepared: Path, *, profile: str) -> dict[str
     zstd = shutil.which("zstd")
     if not zstd:
         raise ValueError("zstd is required to import Tolino firmware")
-    files = {"bootloader": "uboot.img", "rootfs": "rootfs.img", "bl2": "bl2.img",
-             "tee": "tee.img", "boot_image": f"{profile}/kernel.img"}
+    files = {
+        "bootloader": "uboot.img",
+        "rootfs": "rootfs.img",
+        "bl2": "bl2.img",
+        "tee": "tee.img",
+        "boot_image": f"{profile}/kernel.img",
+    }
     # Some updates place these files under the SoC directory.
     candidates = {role: (name, "aud8113tp1/" + name) for role, name in files.items()}
     directory = package
@@ -94,7 +103,9 @@ def extract_firmware(package: Path, prepared: Path, *, profile: str) -> dict[str
     for role, alternatives in candidates.items():
         matches = [name for name in alternatives if (directory / name).is_file()]
         if len(matches) != 1:
-            raise ValueError(f"Tolino update requires exactly one {files[role]}, found {len(matches)}")
+            raise ValueError(
+                f"Tolino update requires exactly one {files[role]}, found {len(matches)}"
+            )
         name = matches[0]
         source = directory / name
         if manifest is not None and file_digest(source, "sha256") != manifest.get(name):

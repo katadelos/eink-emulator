@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import gzip
-import urllib.parse
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
@@ -20,13 +20,18 @@ from .workspace import DOWNLOADS_ROOT, FIRMWARE_ROOT, ROOT, VERSIONS_ROOT
 
 
 def carve_ao5_dump(
-    package: Path, destination: Path, *, rootfs_size: int,
-    rootfs_package: str, quickboot: bool = False,
+    package: Path,
+    destination: Path,
+    *,
+    rootfs_size: int,
+    rootfs_package: str,
+    quickboot: bool = False,
 ) -> None:
     """Extract stock Amaro/Julep images without importing device data."""
+
     def fit(data: bytes, offset: int = 0) -> bytes:
-        size = fit_size(data[offset:offset + 40], len(data) - offset, package.name)
-        return data[offset:offset + size]
+        size = fit_size(data[offset : offset + 40], len(data) - offset, package.name)
+        return data[offset : offset + size]
 
     if destination.exists():
         raise SystemExit(f"firmware destination already exists: {destination}")
@@ -35,7 +40,8 @@ def carve_ao5_dump(
         required.add("0boot1.img")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix=f".{destination.name}-import-", dir=destination.parent,
+        prefix=f".{destination.name}-import-",
+        dir=destination.parent,
     ) as temporary:
         prepared = Path(temporary) / "prepared"
         prepared.mkdir()
@@ -129,7 +135,7 @@ def extract_rootfs_firmware(directory: Path, definition: dict[str, Any]) -> None
 
     def quote(value: str) -> str:
         # debugfs has its own command parser; these are never shell commands.
-        return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
     required = definition["firmware"]
     outputs = []
@@ -164,7 +170,9 @@ class Artifact:
         return "present" if len(self.matches) == 1 else "ambiguous"
 
 
-def inventory(definition: dict[str, Any], directory: Path, roles: set[str] | None = None) -> list[Artifact]:
+def inventory(
+    definition: dict[str, Any], directory: Path, roles: set[str] | None = None
+) -> list[Artifact]:
     result = []
     for group in ("firmware", "optional_firmware"):
         for role, names in definition.get(group, {}).items():
@@ -175,12 +183,15 @@ def inventory(definition: dict[str, Any], directory: Path, roles: set[str] | Non
     return result
 
 
-def resolve_artifacts(definition: dict[str, Any], directory: Path,
-                      roles: set[str] | None = None) -> tuple[dict[str, Path], list[Artifact]]:
+def resolve_artifacts(
+    definition: dict[str, Any], directory: Path, roles: set[str] | None = None
+) -> tuple[dict[str, Path], list[Artifact]]:
     selected, missing = {}, []
     for item in inventory(definition, directory, roles):
         if len(item.matches) > 1:
-            raise ValueError(f"ambiguous {item.role} in {directory}: " + ", ".join(map(str, item.matches)))
+            raise ValueError(
+                f"ambiguous {item.role} in {directory}: " + ", ".join(map(str, item.matches))
+            )
         if item.matches:
             selected[item.role] = item.matches[0]
         elif item.required:
@@ -188,11 +199,20 @@ def resolve_artifacts(definition: dict[str, Any], directory: Path,
     return selected, missing
 
 
-def firmware_for(model: str, definition: dict[str, Any], version: str | None = None,
-                 *, roles: set[str] | None = None) -> dict[str, Path]:
+def firmware_for(
+    model: str,
+    definition: dict[str, Any],
+    version: str | None = None,
+    *,
+    roles: set[str] | None = None,
+) -> dict[str, Path]:
     selected, missing = resolve_artifacts(definition, firmware_directory(model, version), roles)
     if missing:
-        hint = f"Download it again with: eink download --model {model} {version}" if version else f"See {ROOT / 'docs/firmware.md'}."
+        hint = (
+            f"Download it again with: eink download --model {model} {version}"
+            if version
+            else f"See {ROOT / 'docs/firmware.md'}."
+        )
         paths = (" or ".join(map(str, item.candidates)) for item in missing)
         raise ValueError("missing required firmware:\n  " + "\n  ".join(paths) + "\n" + hint)
     return selected
@@ -206,11 +226,16 @@ def version_status(definition: dict[str, Any], directory: Path) -> str:
 
 
 def installed_versions(model: str, definition: dict[str, Any]) -> dict[Path, str]:
-    return {path: version_status(definition, path)
-            for path in sorted((VERSIONS_ROOT / model).glob("[!.]*")) if path.is_dir()}
+    return {
+        path: version_status(definition, path)
+        for path in sorted((VERSIONS_ROOT / model).glob("[!.]*"))
+        if path.is_dir()
+    }
 
 
-def extract_package(model: str, definition: dict[str, Any], package: Path, prepared: Path) -> dict[str, Path]:
+def extract_package(
+    model: str, definition: dict[str, Any], package: Path, prepared: Path
+) -> dict[str, Path]:
     """Write the firmware files to prepared. Its parent holds temporary extraction files."""
     builder = definition["builder"]
     if not (package.is_file() or (builder == "tolino" and package.is_dir())):
@@ -226,13 +251,21 @@ def extract_package(model: str, definition: dict[str, Any], package: Path, prepa
     raise ValueError(f"firmware package import is not supported for {model}")
 
 
-def import_package(model: str, definition: dict[str, Any], package: Path, destination: Path,
-                   *, missing: list[str] | None = None) -> dict[str, Path]:
+def import_package(
+    model: str,
+    definition: dict[str, Any],
+    package: Path,
+    destination: Path,
+    *,
+    missing: list[str] | None = None,
+) -> dict[str, Path]:
     """Publish a validated import, or fill missing roles in an existing version."""
     if missing is None and destination.exists():
         raise ValueError(f"firmware destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f".{model}-import-", dir=destination.parent) as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix=f".{model}-import-", dir=destination.parent
+    ) as temporary:
         prepared = Path(temporary) / "firmware"
         prepared.mkdir()
         files = extract_package(model, definition, package, prepared)
@@ -267,14 +300,20 @@ def firmware_source(model: str, definition: dict[str, Any]) -> FirmwareSource:
     if definition["builder"] == "tolino":
         # One update serves every Tolino; the importer picks the model's kernel.
         return FirmwareSource(
-            "Kobo", "tolino", kobo.releases,
+            "Kobo",
+            "tolino",
+            kobo.releases,
         )
     if not downloadable(definition):
         supported = sorted(name for name, value in load_catalogue().items() if downloadable(value))
-        raise ValueError(f"firmware downloads are not supported for {model} (supported: {', '.join(supported)})")
+        raise ValueError(
+            f"firmware downloads are not supported for {model} (supported: {', '.join(supported)})"
+        )
     package = definition["ftvdb_package"]
     return FirmwareSource(
-        "FTVDB", package, lambda: ftvdb.releases(package),
+        "FTVDB",
+        package,
+        lambda: ftvdb.releases(package),
     )
 
 
@@ -289,18 +328,23 @@ def resolve_release(model: str, source: FirmwareSource, version: str) -> ftvdb.R
             return release
     raise ValueError(
         f"{source.name} has no {version} release for {model} (available: "
-        + ", ".join(release.version for release in reversed(available)) + ")"
+        + ", ".join(release.version for release in reversed(available))
+        + ")"
     )
 
 
-def install_version(model: str, definition: dict[str, Any], version: str) -> tuple[str, dict[str, Path]]:
+def install_version(
+    model: str, definition: dict[str, Any], version: str
+) -> tuple[str, dict[str, Path]]:
     """Return the resolved version and its files, importing any missing firmware."""
     source = firmware_source(model, definition)
     release = resolve_release(model, source, version) if version == "latest" else None
     if release is not None:
         version = release.version
     elif not ftvdb.valid_version(version):
-        raise ValueError(f"invalid firmware version {version!r} (expected a version such as 5.20.1, or 'latest')")
+        raise ValueError(
+            f"invalid firmware version {version!r} (expected a version such as 5.20.1, or 'latest')"
+        )
     destination = firmware_directory(model, version)
     selected = {}
     missing = None
@@ -311,7 +355,9 @@ def install_version(model: str, definition: dict[str, Any], version: str) -> tup
         missing = [item.role for item in absent]
         if not missing:
             if release is not None:
-                print(f"latest {definition['description']} firmware is {version} (already installed)")
+                print(
+                    f"latest {definition['description']} firmware is {version} (already installed)"
+                )
             return version, selected
 
     if release is None:

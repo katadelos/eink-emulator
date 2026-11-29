@@ -34,7 +34,9 @@ PARTITIONS = [
 
 
 def initialize_persistent_filesystems(
-    image: Path, layout: dict[str, tuple[int, int]], original_rootfs: Path,
+    image: Path,
+    layout: dict[str, tuple[int, int]],
+    original_rootfs: Path,
 ) -> None:
     """Do the stock first-boot mkfs work on the host, before installing keys.
 
@@ -44,11 +46,15 @@ def initialize_persistent_filesystems(
     """
     config = subprocess.run(
         [str(rootfs.find_debugfs()), "-R", "cat /etc/mke2fs.conf", str(original_rootfs)],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
     if "[defaults]" not in config or "[fs_types]" not in config:
         raise ValueError("original Bellatrix3 mke2fs configuration is missing")
-    with tempfile.TemporaryDirectory(prefix=".bellatrix3-persistent-", dir=image.parent) as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix=".bellatrix3-persistent-", dir=image.parent
+    ) as temporary:
         work = Path(temporary)
         config_path = work / "mke2fs.conf"
         config_path.write_text(config)
@@ -60,14 +66,22 @@ def initialize_persistent_filesystems(
         # NEW_VAR_LOCAL requests the real stock /opt/var/local restoration.
         (seed / "NEW_VAR_LOCAL").touch()
         for name, filesystem_type, label in (
-            ("pdata", "ext3", "pdata"), ("varlocal", "ext4", "LocalVars"),
+            ("pdata", "ext3", "pdata"),
+            ("varlocal", "ext4", "LocalVars"),
         ):
             filesystem = work / (name + ".img")
             with filesystem.open("wb") as output:
                 output.truncate(layout[name][1] * 512)
             command = [
-                find_tool("mke2fs"), "-q", "-F", "-t", filesystem_type,
-                "-L", label, "-E", "lazy_itable_init=0,lazy_journal_init=0",
+                find_tool("mke2fs"),
+                "-q",
+                "-F",
+                "-t",
+                filesystem_type,
+                "-L",
+                label,
+                "-E",
+                "lazy_itable_init=0,lazy_journal_init=0",
             ]
             if name == "varlocal":
                 command.extend(["-i", "16384", "-b", "4096", "-O", "encrypt", "-d", str(seed)])
@@ -75,22 +89,29 @@ def initialize_persistent_filesystems(
             subprocess.run(command, check=True, env=environment)
             subprocess.run(
                 [find_tool("tune2fs"), "-c", "0", "-i", "0", str(filesystem)],
-                check=True, stdout=subprocess.DEVNULL,
+                check=True,
+                stdout=subprocess.DEVNULL,
             )
             if name == "varlocal":
                 # mke2fs -d otherwise imports the host developer's uid/gid.
-                rootfs.run_many(filesystem, [
-                    "set_inode_field /metadata uid 0",
-                    "set_inode_field /metadata gid 0",
-                    "set_inode_field /metadata mode 040755",
-                    "set_inode_field /NEW_VAR_LOCAL uid 0",
-                    "set_inode_field /NEW_VAR_LOCAL gid 0",
-                    "set_inode_field /NEW_VAR_LOCAL mode 0100644",
-                ], writable=True)
+                rootfs.run_many(
+                    filesystem,
+                    [
+                        "set_inode_field /metadata uid 0",
+                        "set_inode_field /metadata gid 0",
+                        "set_inode_field /metadata mode 040755",
+                        "set_inode_field /NEW_VAR_LOCAL uid 0",
+                        "set_inode_field /NEW_VAR_LOCAL gid 0",
+                        "set_inode_field /NEW_VAR_LOCAL mode 0100644",
+                    ],
+                    writable=True,
+                )
             write_partition(image, layout, name, filesystem)
 
 
-def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+def build(
+    image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path
+) -> None:
     board = definition["machine_properties"]["board"]
     original_rootfs = artifacts["rootfs"]
     if board not in BOARDS:
@@ -99,18 +120,25 @@ def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], p
         raise ValueError("Bellatrix3 requires the original 768 MiB rootfs image")
 
     layout = gpt.create_image(
-        image, 8 * 1024**3, partitions=PARTITIONS, namespace=f"bellatrix3-{board}",
+        image,
+        8 * 1024**3,
+        partitions=PARTITIONS,
+        namespace=f"bellatrix3-{board}",
     )
     write_partition(image, layout, "kernel", artifacts["boot_image"])
     fixture = bellatrix_waveform.write_waveform(
-        image.parent / "synthetic-waveform", product=board,
+        image.parent / "synthetic-waveform",
+        product=board,
     )
     with tempfile.TemporaryDirectory(
-        prefix=".bellatrix3-waveform-", dir=image.parent,
+        prefix=".bellatrix3-waveform-",
+        dir=image.parent,
     ) as temporary:
         waveform_partition = Path(temporary) / "waveform.img"
         scribe_waveform_partition.build(
-            waveform_partition, fixture, partition_start=layout["wfm"][0],
+            waveform_partition,
+            fixture,
+            partition_start=layout["wfm"][0],
             volume_label="SCRIBE WFM ",
         )
         write_partition(image, layout, "wfm", waveform_partition)

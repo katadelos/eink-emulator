@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate the warm-boot I/O cursor reset for a matching Falcon BIOS pair."""
+
 import argparse
 import struct
 from pathlib import Path
@@ -14,12 +15,15 @@ def word(blob, offset):
 def literal(blob, offset, instruction):
     if word(blob, offset) != instruction:
         raise ValueError(f"Unrecognized Falcon instruction at {offset:#x}")
-    return word(blob, offset + 8 + (instruction & 0xfff))
+    return word(blob, offset + 8 + (instruction & 0xFFF))
 
 
 def unique(blob, pattern):
-    hits = [i for i in range(0, len(blob) - len(pattern) + 1, 4)
-            if blob[i:i + len(pattern)] == pattern]
+    hits = [
+        i
+        for i in range(0, len(blob) - len(pattern) + 1, 4)
+        if blob[i : i + len(pattern)] == pattern
+    ]
     if len(hits) != 1:
         raise ValueError("Expected one matching Falcon I/O enumerator")
     return hits[0]
@@ -28,21 +32,24 @@ def unique(blob, pattern):
 def generate(main, storage, main_base, storage_base):
     if word(main, 0x30) != 0x51494255 or word(storage, 0x20) != 0x51494255:
         raise ValueError("Invalid Falcon BIOS markers")
-    svc = unique(main, struct.pack("<I", 0xf7f9bff6))
-    context = literal(main, svc - 0x60, 0xe59f40e0)
+    svc = unique(main, struct.pack("<I", 0xF7F9BFF6))
+    context = literal(main, svc - 0x60, 0xE59F40E0)
     cursor_insn = word(main, svc - 0x54)
     count_insn = word(main, svc - 0x40)
-    if cursor_insn & 0xfffff000 != 0xe5943000 or count_insn & 0xfffff000 != 0xe5953000:
+    if cursor_insn & 0xFFFFF000 != 0xE5943000 or count_insn & 0xFFFFF000 != 0xE5953000:
         raise ValueError("Unrecognized Falcon cursor layout")
-    cursor = context + (cursor_insn & 0xfff)
-    count = literal(main, svc - 0x44, 0xe59f50c8) + (count_insn & 0xfff)
+    cursor = context + (cursor_insn & 0xFFF)
+    count = literal(main, svc - 0x44, 0xE59F50C8) + (count_insn & 0xFFF)
     layouts = [
-        (0xe92d4010, 0xe59fe04c, 0xe59ec000, 0xe59c4004, 0xe3540000),
-        (0xe92d4030, 0xe59f404c, 0xe594c000, 0xe59c5004, 0xe3550000),
+        (0xE92D4010, 0xE59FE04C, 0xE59EC000, 0xE59C4004, 0xE3540000),
+        (0xE92D4030, 0xE59F404C, 0xE594C000, 0xE59C5004, 0xE3550000),
     ]
-    matches = [(i, words) for words in layouts
-               for i in range(0, len(storage) - 20, 4)
-               if storage[i:i + 20] == struct.pack("<5I", *words)]
+    matches = [
+        (i, words)
+        for words in layouts
+        for i in range(0, len(storage) - 20, 4)
+        if storage[i : i + 20] == struct.pack("<5I", *words)
+    ]
     if len(matches) != 1:
         raise ValueError("Unrecognized storage BIOS I/O enumerator")
     iterator, instructions = matches[0]
@@ -89,5 +96,8 @@ if __name__ == "__main__":
     p.add_argument("storage_address", type=lambda s: int(s, 0))
     p.add_argument("output", type=Path)
     a = p.parse_args()
-    a.output.write_text(generate(a.bios.read_bytes(), a.storage_bios.read_bytes(),
-                                a.bios_address, a.storage_address))
+    a.output.write_text(
+        generate(
+            a.bios.read_bytes(), a.storage_bios.read_bytes(), a.bios_address, a.storage_address
+        )
+    )

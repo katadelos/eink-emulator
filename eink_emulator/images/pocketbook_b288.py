@@ -13,12 +13,12 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import pocketbook_sunxi as sunxi
 from . import rootfs
 from .common import atomic_output
-from . import pocketbook_sunxi as sunxi
-from .pocketbook_sunxi import DISK_SIZE, MBR_PARTITIONS, MIB
-from .pocketbook_firmware import SUNXI_FILES, validate_filesystems, validate_sunxi_boot
 from .pocketbook import build_waveform as neutral_waveform_header
+from .pocketbook_firmware import SUNXI_FILES, validate_filesystems, validate_sunxi_boot
+from .pocketbook_sunxi import DISK_SIZE, MBR_PARTITIONS, MIB
 
 IMPORT_FILES = SUNXI_FILES
 
@@ -38,38 +38,107 @@ class Board:
 
 
 BOARDS = {
-    "pocketbook-618": Board(b"PocketBook618", 80, "", 0xa6c12675, True,
-                           ("Photo", "Downloads"), True, offline_factory=True),
-    "pocketbook-619": Board(b"PocketBook619", 90, "", 0xa6c12675, False,
-                           ("Photo", "Downloads"), True, offline_factory=True,
-                           large_applications=True),
+    "pocketbook-618": Board(
+        b"PocketBook618",
+        80,
+        "",
+        0xA6C12675,
+        True,
+        ("Photo", "Downloads"),
+        True,
+        offline_factory=True,
+    ),
+    "pocketbook-619": Board(
+        b"PocketBook619",
+        90,
+        "",
+        0xA6C12675,
+        False,
+        ("Photo", "Downloads"),
+        True,
+        offline_factory=True,
+        large_applications=True,
+    ),
     # Index 52 selects the original 628's XCD touch ID 22, not its FT6336 revision.
-    "pocketbook-628": Board(b"PocketBook628", 52, "ektf2k_5B.ko", 0xa6c12675,
-                           True, ("Photo", "Downloads"), True),
+    "pocketbook-628": Board(
+        b"PocketBook628", 52, "ektf2k_5B.ko", 0xA6C12675, True, ("Photo", "Downloads"), True
+    ),
     # 6.11 stores regular Adobe fonts in the factory archive, without /ebrmain links.
-    "pocketbook-629": Board(b"PocketBook629", 84, "", 0xa6c12675, False,
-                           ("Photo", "Downloads"), True, offline_factory=True,
-                           large_applications=True),
-    "pocketbook-632": Board(b"PocketBook632", 34, "", 0x19d85675, False, (), False),
-    "pocketbook-633": Board(b"PocketBook633", 51, "", 0xa6c12675, True,
-                           ("Photo", "Downloads"), True, waveform_name=b"EC060KH1",
-                           offline_factory=True),
-    "pocketbook-634": Board(b"PocketBook634", 81, "", 0xa6c12675, True,
-                           ("Photo", "Downloads"), True, offline_factory=True,
-                           large_applications=True),
-    "pocketbook-700": Board(b"PocketBook700", 71, "", 0xa6c12675, True,
-                           ("Photo", "Downloads"), True, waveform_name=b"ED070_QEMU",
-                           offline_factory=True, large_applications=True),
-    "pocketbook-740": Board(b"PocketBook740", 31, "cyttsp5.ko", 0x19d85675, False, (), False),
-    "pocketbook-740-2": Board(b"PocketBook740-2", 45, "cyttsp5.ko", 0x19d85675,
-                             True, ("Photo", "Downloads"), True),
-    "pocketbook-741": Board(b"PocketBook741", 53, "cyttsp5.ko", 0xa6c12675,
-                           True, ("Photo", "Downloads"), True, waveform_name=b"EC078",
-                           offline_factory=True, large_applications=True),
-    "pocketbook-970": Board(b"PocketBook970", 67, "", 0xa6c12675, True,
-                           ("Photo", "Downloads"), True, offline_factory=True),
-    "pocketbook-1040": Board(b"PocketBook1040", 47, "", 0xa6c12675,
-                            True, ("Photo", "Downloads"), True),
+    "pocketbook-629": Board(
+        b"PocketBook629",
+        84,
+        "",
+        0xA6C12675,
+        False,
+        ("Photo", "Downloads"),
+        True,
+        offline_factory=True,
+        large_applications=True,
+    ),
+    "pocketbook-632": Board(b"PocketBook632", 34, "", 0x19D85675, False, (), False),
+    "pocketbook-633": Board(
+        b"PocketBook633",
+        51,
+        "",
+        0xA6C12675,
+        True,
+        ("Photo", "Downloads"),
+        True,
+        waveform_name=b"EC060KH1",
+        offline_factory=True,
+    ),
+    "pocketbook-634": Board(
+        b"PocketBook634",
+        81,
+        "",
+        0xA6C12675,
+        True,
+        ("Photo", "Downloads"),
+        True,
+        offline_factory=True,
+        large_applications=True,
+    ),
+    "pocketbook-700": Board(
+        b"PocketBook700",
+        71,
+        "",
+        0xA6C12675,
+        True,
+        ("Photo", "Downloads"),
+        True,
+        waveform_name=b"ED070_QEMU",
+        offline_factory=True,
+        large_applications=True,
+    ),
+    "pocketbook-740": Board(b"PocketBook740", 31, "cyttsp5.ko", 0x19D85675, False, (), False),
+    "pocketbook-740-2": Board(
+        b"PocketBook740-2", 45, "cyttsp5.ko", 0x19D85675, True, ("Photo", "Downloads"), True
+    ),
+    "pocketbook-741": Board(
+        b"PocketBook741",
+        53,
+        "cyttsp5.ko",
+        0xA6C12675,
+        True,
+        ("Photo", "Downloads"),
+        True,
+        waveform_name=b"EC078",
+        offline_factory=True,
+        large_applications=True,
+    ),
+    "pocketbook-970": Board(
+        b"PocketBook970",
+        67,
+        "",
+        0xA6C12675,
+        True,
+        ("Photo", "Downloads"),
+        True,
+        offline_factory=True,
+    ),
+    "pocketbook-1040": Board(
+        b"PocketBook1040", 47, "", 0xA6C12675, True, ("Photo", "Downloads"), True
+    ),
 }
 
 
@@ -80,54 +149,110 @@ class IOCPatch:
     block_size: int
     original: bytes
     replacement: bytes
-    file_offset: int = 0xf0a4
+    file_offset: int = 0xF0A4
     compression: int = 1
     literal: bytes = b""
 
 
 IOC_PATCHES = {
-    "pocketbook-618": IOCPatch("6.9.1044", 124003433, 127950,
-                              bytes.fromhex("2ba65c49"), bytes.fromhex("28a65c49"),
-                              file_offset=0xf0f8),
-    "pocketbook-619": IOCPatch("6.11.2022", 195364583, 113544,
-                              bytes.fromhex("fb939e0f"), bytes.fromhex("f8939e0f"),
-                              file_offset=0x12028, compression=3, literal=bytes.fromhex(
-                                  "5d3b6ef851eca02f3fad95f7a8fb1573fb939e0f"
-                                  "e49d36a52b82d780b88d7c2914319a48")),
-    "pocketbook-628": IOCPatch("6.5.2890", 157436504, 127961,
-                              bytes.fromhex("6f74ced5"), bytes.fromhex("6c74ced5")),
-    "pocketbook-629": IOCPatch("6.11.2020", 195291824, 113541,
-                              bytes.fromhex("ff5fd840"), bytes.fromhex("fc5fd840"),
-                              file_offset=0x12028, compression=3, literal=bytes.fromhex(
-                                  "e19a7f98399a35f48fed4432c4da4900ff5fd840"
-                                  "9c1e20de1fcfb7abacacc403f898a1f3")),
-    "pocketbook-633": IOCPatch("6.8.2817", 183405925, 128484,
-                              bytes.fromhex("dff17371"), bytes.fromhex("dcf17371"),
-                              file_offset=0xf0f8, compression=3, literal=bytes.fromhex(
-                                  "7aebeb4178c0586b10060f59a47af252dff17371"
-                                  "8c6938b7c65243af9ca6f770f302e973")),
-    "pocketbook-634": IOCPatch("6.10.3425", 217848953, 128720,
-                              bytes.fromhex("4ffb96fb"), bytes.fromhex("4cfb96fb"),
-                              file_offset=0xee78, compression=3, literal=bytes.fromhex(
-                                  "feefdde84cc5091c30724a96c84e753b4ffb96fb"
-                                  "a4a141cec7625fb72c8c2e22c3fd824c")),
-    "pocketbook-700": IOCPatch("6.10.3209", 217976364, 128716,
-                              bytes.fromhex("2ff2bd37"), bytes.fromhex("2cf2bd37"),
-                              file_offset=0xee78, compression=3, literal=bytes.fromhex(
-                                  "ee261618e87429c5d0c4036bdc84fec42ff2bd37"
-                                  "0c8137abbbd4973ff8ec56540fa6bc05")),
-    "pocketbook-741": IOCPatch("6.8.4079", 187215067, 128482,
-                              bytes.fromhex("6f7790dd"), bytes.fromhex("6c7790dd"),
-                              file_offset=0xf0f8, compression=3, literal=bytes.fromhex(
-                                  "ca30fef63078751264cc044324ae48026f7790dd"
-                                  "88eafe2a3e5083eaf029ec556bdea666")),
-    "pocketbook-970": IOCPatch("6.8.4644", 186382527, 128480,
-                              bytes.fromhex("83fd9f3d"), bytes.fromhex("80fd9f3d"),
-                              file_offset=0xf0f8, compression=3, literal=bytes.fromhex(
-                                  "b68a7af00857273948f80bbcc8511e6583fd9f3d"
-                                  "e45199f00a281d83002174d75f555588")),
-    "pocketbook-1040": IOCPatch("6.5.2920", 165964900, 127969,
-                               bytes.fromhex("07523114"), bytes.fromhex("04523114")),
+    "pocketbook-618": IOCPatch(
+        "6.9.1044",
+        124003433,
+        127950,
+        bytes.fromhex("2ba65c49"),
+        bytes.fromhex("28a65c49"),
+        file_offset=0xF0F8,
+    ),
+    "pocketbook-619": IOCPatch(
+        "6.11.2022",
+        195364583,
+        113544,
+        bytes.fromhex("fb939e0f"),
+        bytes.fromhex("f8939e0f"),
+        file_offset=0x12028,
+        compression=3,
+        literal=bytes.fromhex(
+            "5d3b6ef851eca02f3fad95f7a8fb1573fb939e0f" "e49d36a52b82d780b88d7c2914319a48"
+        ),
+    ),
+    "pocketbook-628": IOCPatch(
+        "6.5.2890", 157436504, 127961, bytes.fromhex("6f74ced5"), bytes.fromhex("6c74ced5")
+    ),
+    "pocketbook-629": IOCPatch(
+        "6.11.2020",
+        195291824,
+        113541,
+        bytes.fromhex("ff5fd840"),
+        bytes.fromhex("fc5fd840"),
+        file_offset=0x12028,
+        compression=3,
+        literal=bytes.fromhex(
+            "e19a7f98399a35f48fed4432c4da4900ff5fd840" "9c1e20de1fcfb7abacacc403f898a1f3"
+        ),
+    ),
+    "pocketbook-633": IOCPatch(
+        "6.8.2817",
+        183405925,
+        128484,
+        bytes.fromhex("dff17371"),
+        bytes.fromhex("dcf17371"),
+        file_offset=0xF0F8,
+        compression=3,
+        literal=bytes.fromhex(
+            "7aebeb4178c0586b10060f59a47af252dff17371" "8c6938b7c65243af9ca6f770f302e973"
+        ),
+    ),
+    "pocketbook-634": IOCPatch(
+        "6.10.3425",
+        217848953,
+        128720,
+        bytes.fromhex("4ffb96fb"),
+        bytes.fromhex("4cfb96fb"),
+        file_offset=0xEE78,
+        compression=3,
+        literal=bytes.fromhex(
+            "feefdde84cc5091c30724a96c84e753b4ffb96fb" "a4a141cec7625fb72c8c2e22c3fd824c"
+        ),
+    ),
+    "pocketbook-700": IOCPatch(
+        "6.10.3209",
+        217976364,
+        128716,
+        bytes.fromhex("2ff2bd37"),
+        bytes.fromhex("2cf2bd37"),
+        file_offset=0xEE78,
+        compression=3,
+        literal=bytes.fromhex(
+            "ee261618e87429c5d0c4036bdc84fec42ff2bd37" "0c8137abbbd4973ff8ec56540fa6bc05"
+        ),
+    ),
+    "pocketbook-741": IOCPatch(
+        "6.8.4079",
+        187215067,
+        128482,
+        bytes.fromhex("6f7790dd"),
+        bytes.fromhex("6c7790dd"),
+        file_offset=0xF0F8,
+        compression=3,
+        literal=bytes.fromhex(
+            "ca30fef63078751264cc044324ae48026f7790dd" "88eafe2a3e5083eaf029ec556bdea666"
+        ),
+    ),
+    "pocketbook-970": IOCPatch(
+        "6.8.4644",
+        186382527,
+        128480,
+        bytes.fromhex("83fd9f3d"),
+        bytes.fromhex("80fd9f3d"),
+        file_offset=0xF0F8,
+        compression=3,
+        literal=bytes.fromhex(
+            "b68a7af00857273948f80bbcc8511e6583fd9f3d" "e45199f00a281d83002174d75f555588"
+        ),
+    ),
+    "pocketbook-1040": IOCPatch(
+        "6.5.2920", 165964900, 127969, bytes.fromhex("07523114"), bytes.fromhex("04523114")
+    ),
 }
 
 
@@ -142,24 +267,32 @@ class FactoryMonitor:
     call_context: bytes = bytes.fromhex("33ff2fe10060a0e15080a0e3000054e3")
 
 
-MONITOR_610 = FactoryMonitor(677700, 0xa2c28, 0, 0x1000, 0xa2e50, 0x158a4)
+MONITOR_610 = FactoryMonitor(677700, 0xA2C28, 0, 0x1000, 0xA2E50, 0x158A4)
 FACTORY_MONITORS = {
-    b"PocketBook618": FactoryMonitor(673452, 0xa167c, 0x10000, 0x10000,
-                                     0xa1ed4, 0x177d8),
-    b"PocketBook619": FactoryMonitor(674128, 0xa1ba0, 0, 0x1000,
-                                     0xa1e50, 0x17ce0,
-                                     bytes.fromhex("33ff2fe100a0a0e150b0a0e3000054e3")),
-    b"PocketBook629": FactoryMonitor(674128, 0xa1ba0, 0, 0x1000,
-                                     0xa1e50, 0x17ce0,
-                                     bytes.fromhex("33ff2fe100a0a0e150b0a0e3000054e3")),
-    b"PocketBook633": FactoryMonitor(358000, 0x543ac, 0x10000, 0x10000,
-                                     0x54ed4, 0x17b10),
+    b"PocketBook618": FactoryMonitor(673452, 0xA167C, 0x10000, 0x10000, 0xA1ED4, 0x177D8),
+    b"PocketBook619": FactoryMonitor(
+        674128,
+        0xA1BA0,
+        0,
+        0x1000,
+        0xA1E50,
+        0x17CE0,
+        bytes.fromhex("33ff2fe100a0a0e150b0a0e3000054e3"),
+    ),
+    b"PocketBook629": FactoryMonitor(
+        674128,
+        0xA1BA0,
+        0,
+        0x1000,
+        0xA1E50,
+        0x17CE0,
+        bytes.fromhex("33ff2fe100a0a0e150b0a0e3000054e3"),
+    ),
+    b"PocketBook633": FactoryMonitor(358000, 0x543AC, 0x10000, 0x10000, 0x54ED4, 0x17B10),
     b"PocketBook634": MONITOR_610,
     b"PocketBook700": MONITOR_610,
-    b"PocketBook741": FactoryMonitor(1083088, 0x1052c0, 0x10000, 0x10000,
-                                     0x105ed4, 0x17a20),
-    b"PocketBook970": FactoryMonitor(673472, 0xa1618, 0x10000, 0x10000,
-                                     0xa1ed4, 0x17a20),
+    b"PocketBook741": FactoryMonitor(1083088, 0x1052C0, 0x10000, 0x10000, 0x105ED4, 0x17A20),
+    b"PocketBook970": FactoryMonitor(673472, 0xA1618, 0x10000, 0x10000, 0xA1ED4, 0x17A20),
 }
 
 
@@ -171,7 +304,7 @@ def board_partitions(board: Board) -> tuple[sunxi.Partition, ...]:
     return MBR_PARTITIONS[:4] + (
         sunxi.Partition("ebrmain", 8, 129 * MIB, 511 * MIB, 0x83),
         sunxi.Partition("secure", 9, 641 * MIB, 15 * MIB, 0x83),
-        sunxi.Partition("UDISK", 1, 768 * MIB, DISK_SIZE - 768 * MIB, 0x0c),
+        sunxi.Partition("UDISK", 1, 768 * MIB, DISK_SIZE - 768 * MIB, 0x0C),
     )
 
 
@@ -191,32 +324,51 @@ def factory_font_cache_seed(applications: Path) -> str:
             commands = []
             for member in members:
                 version = re.search(r"\.cache-(7|8|9)$", member.name)
-                if (not member.isfile() or version is None or
-                        Path(member.name).parent != Path("system/cache/fontconfig")):
+                if (
+                    not member.isfile()
+                    or version is None
+                    or Path(member.name).parent != Path("system/cache/fontconfig")
+                ):
                     continue
                 cache = archive.extractfile(member).read()
-                if (len(cache) < 40 or struct.unpack_from("<4I", cache) !=
-                        (0xfc02fc04, int(version[1]), len(cache), 40)):
+                if len(cache) < 40 or struct.unpack_from("<4I", cache) != (
+                    0xFC02FC04,
+                    int(version[1]),
+                    len(cache),
+                    40,
+                ):
                     raise ValueError("PocketBook requires its bundled ARM fontconfig cache")
                 directory = cache[40:].split(b"\0", 1)[0].decode()
                 if directory.startswith("/ebrmain/"):
-                    metadata = subprocess.check_output([
-                        str(rootfs.find_debugfs()), "-R",
-                        f"stat {directory.removeprefix('/ebrmain')}", str(applications),
-                    ], text=True, stderr=subprocess.DEVNULL)
+                    metadata = subprocess.check_output(
+                        [
+                            str(rootfs.find_debugfs()),
+                            "-R",
+                            f"stat {directory.removeprefix('/ebrmain')}",
+                            str(applications),
+                        ],
+                        text=True,
+                        stderr=subprocess.DEVNULL,
+                    )
                     modified = re.search(r"^mtime: 0x([0-9a-f]+) --", metadata, re.MULTILINE)
                     if modified is None:
                         raise ValueError(f"PocketBook font directory has no mtime: {directory}")
                     checksum = int(modified[1], 16)
                 elif directory.startswith("/mnt/ext1/"):
                     relative = Path(directory.removeprefix("/mnt/ext1/"))
-                    names = sorted((Path(item.name).name for item in members
-                                    if not item.isdir() and Path(item.name).parent == relative),
-                                   reverse=True)
+                    names = sorted(
+                        (
+                            Path(item.name).name
+                            for item in members
+                            if not item.isdir() and Path(item.name).parent == relative
+                        ),
+                        reverse=True,
+                    )
                     # Fontconfig uses a directory-listing checksum on FAT.
                     # Factory font links are copied as regular files (DT_REG=8).
-                    checksum = zlib.adler32(b"".join(
-                        name.encode() + b"\0" + struct.pack("<I", 8) for name in names))
+                    checksum = zlib.adler32(
+                        b"".join(name.encode() + b"\0" + struct.pack("<I", 8) for name in names)
+                    )
                 else:
                     raise ValueError(f"Unexpected PocketBook font directory: {directory}")
                 # ARM v7/v8/v9 caches store the directory checksum and nanoseconds
@@ -225,12 +377,17 @@ def factory_font_cache_seed(applications: Path) -> str:
                 destination = shlex.quote(f"/mnt/ext1/{member.name}")
                 commands.append(
                     f"    printf '%b' '{stamp}' | dd of={destination} "
-                    "bs=1 seek=28 conv=notrunc 2>/dev/null || exit 1\n")
+                    "bs=1 seek=28 conv=notrunc 2>/dev/null || exit 1\n"
+                )
     return "".join(commands)
 
 
-def offline_factory_seed(board: Board, *, monitor: FactoryMonitor | None = None,
-                         source: str = "/ebrmain/cramfs/bin/monitor.app") -> str:
+def offline_factory_seed(
+    board: Board,
+    *,
+    monitor: FactoryMonitor | None = None,
+    source: str = "/ebrmain/cramfs/bin/monitor.app",
+) -> str:
     """Supply the blank emulator's local, non-contract configuration."""
     if not board.offline_factory:
         return ""
@@ -255,8 +412,10 @@ def offline_factory_seed(board: Board, *, monitor: FactoryMonitor | None = None,
     # The byte-copy loop includes NUL for the stock C-string base64 decoder.
     # add sp,#24; pop {r1,r2,r3,pc} returns; callee-saved registers stay untouched.
     monitor = monitor if monitor is not None else FACTORY_MONITORS[board.update_model]
-    configuration = base64.b64encode(
-        b'{"is_contract":0,"lock_device":0,"next_check":0,"contract_end":-1}') + b"\0"
+    configuration = (
+        base64.b64encode(b'{"is_contract":0,"lock_device":0,"next_check":0,"contract_end":-1}')
+        + b"\0"
+    )
     provider = bytearray.fromhex(
         "0e402de918d04de233ff2fe1000050e32800001a1c209de5000052e32500000a"
         "0100a0e30010a0e30d20a0e120309de533ff2fe1000050e30000a0e31d00000a"
@@ -264,53 +423,80 @@ def offline_factory_seed(board: Board, *, monitor: FactoryMonitor | None = None,
         "0c30d205000053031200001a1c109de50020a0e30030a0e3032081e7043083e2"
         "440053e3fbffff3a18209de5000052e30800001a0020a0e3402081e544c081e2"
         "1c108fe20130d1e40130cce4012052e2fbffff1a0100a0e318d08de20e80bde8"
-        "30303030")
+        "30303030"
+    )
     if len(configuration) > 255:
         raise ValueError("PocketBook local configuration exceeds its ARM immediate")
     # mov r2, #length at offset 0x94 supplies both reply length and copy count.
-    struct.pack_into("<I", provider, 0x94, 0xe3a02000 | len(configuration))
+    struct.pack_into("<I", provider, 0x94, 0xE3A02000 | len(configuration))
     provider.extend(configuration)
     if len(provider) > monitor.rw_file_offset - monitor.rx_size:
         raise ValueError("PocketBook factory provider exceeds the monitor's RX padding")
     patches = (
-        (0xa4, struct.pack("<II", monitor.rx_size + len(provider), monitor.rx_size + len(provider))),
-        (monitor.call_file_offset, struct.pack("<I", 0xeb000000 |
-            (((monitor.rx_size - monitor.call_file_offset - 8) // 4) & 0xffffff))),
+        (
+            0xA4,
+            struct.pack("<II", monitor.rx_size + len(provider), monitor.rx_size + len(provider)),
+        ),
+        (
+            monitor.call_file_offset,
+            struct.pack(
+                "<I",
+                0xEB000000 | (((monitor.rx_size - monitor.call_file_offset - 8) // 4) & 0xFFFFFF),
+            ),
+        ),
         (monitor.rx_size, provider),
     )
     commands = [
         f"qemu_monitor={shlex.quote(source)}\n",
         "qemu_monitor_bytes() {\n",
-        "    dd if=\"$qemu_monitor\" bs=1 skip=\"$1\" count=\"$2\" 2>/dev/null "
+        '    dd if="$qemu_monitor" bs=1 skip="$1" count="$2" 2>/dev/null '
         "| hexdump -v -e '1/1 \"%02x\"'\n",
         "}\n",
-        f"[ \"$(wc -c < \"$qemu_monitor\")\" -eq {monitor.file_size} ] || exit 1\n",
+        f'[ "$(wc -c < "$qemu_monitor")" -eq {monitor.file_size} ] || exit 1\n',
     ]
     guards = (
         (0, bytes.fromhex("7f454c46010101000000000000000000")),
-        (0x94, struct.pack("<8I", 1, 0, monitor.rx_address, monitor.rx_address,
-                          monitor.rx_size, monitor.rx_size, 5, monitor.rx_alignment)),
+        (
+            0x94,
+            struct.pack(
+                "<8I",
+                1,
+                0,
+                monitor.rx_address,
+                monitor.rx_address,
+                monitor.rx_size,
+                monitor.rx_size,
+                5,
+                monitor.rx_alignment,
+            ),
+        ),
         (monitor.call_file_offset, monitor.call_context),
     )
     for offset, expected in guards:
         commands.append(
-            f"[ \"$(qemu_monitor_bytes {offset} {len(expected)})\" = "
-            f"{expected.hex()} ] || exit 1\n")
-    commands.extend((
-        f"[ -z \"$(qemu_monitor_bytes {monitor.rx_size} "
-        f"{monitor.rw_file_offset - monitor.rx_size} | tr -d 0)\" ] || exit 1\n",
-        "cp \"$qemu_monitor\" /tmp/qemu-pocketbook-monitor.app || exit 1\n",
-    ))
+            f'[ "$(qemu_monitor_bytes {offset} {len(expected)})" = '
+            f"{expected.hex()} ] || exit 1\n"
+        )
+    commands.extend(
+        (
+            f'[ -z "$(qemu_monitor_bytes {monitor.rx_size} '
+            f'{monitor.rw_file_offset - monitor.rx_size} | tr -d 0)" ] || exit 1\n',
+            'cp "$qemu_monitor" /tmp/qemu-pocketbook-monitor.app || exit 1\n',
+        )
+    )
     for offset, replacement in patches:
         octal = "".join(f"\\{byte:03o}" for byte in replacement)
         commands.append(
             f"printf '%b' '{octal}' | dd of=/tmp/qemu-pocketbook-monitor.app "
-            f"bs=1 seek={offset} conv=notrunc 2>/dev/null || exit 1\n")
-    commands.extend((
-        "chmod 755 /tmp/qemu-pocketbook-monitor.app || exit 1\n",
-        "mount -o bind /tmp/qemu-pocketbook-monitor.app /ebrmain/cramfs/bin/monitor.app || exit 1\n",
-        "unset qemu_monitor\n",
-    ))
+            f"bs=1 seek={offset} conv=notrunc 2>/dev/null || exit 1\n"
+        )
+    commands.extend(
+        (
+            "chmod 755 /tmp/qemu-pocketbook-monitor.app || exit 1\n",
+            "mount -o bind /tmp/qemu-pocketbook-monitor.app /ebrmain/cramfs/bin/monitor.app || exit 1\n",
+            "unset qemu_monitor\n",
+        )
+    )
     return "".join(commands)
 
 
@@ -319,15 +505,19 @@ def prepare_root(source: Path, output: Path, board: Board, *, applications: Path
     # The update's compact root has no spare inodes for the updater's tp link.
     with output.open("r+b") as stream:
         stream.truncate(MBR_PARTITIONS[3].size)
-    subprocess.run([str(rootfs.find_debugfs().with_name("resize2fs")), str(output)],
-                    check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [str(rootfs.find_debugfs().with_name("resize2fs")), str(output)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
     # The factory archive links these fonts into /ebrmain, but FAT cannot store
     # symlinks. Install the original font contents at the archive's paths.
     exclusion = " --exclude=system/adobe/fonts" if board.copy_adobe_fonts else ""
     font_copy = (
         "    mkdir -p /mnt/ext1/system/adobe/fonts || exit 1\n"
         "    cp -L /ebrmain/adobefonts/* /mnt/ext1/system/adobe/fonts/ || exit 1\n"
-        if board.copy_adobe_fonts else ""
+        if board.copy_adobe_fonts
+        else ""
     )
     directories = " ".join(f"/mnt/ext1/{name}" for name in board.factory_directories)
     make_directories = f"    mkdir -p {directories} || exit 1\n" if directories else ""
@@ -337,29 +527,38 @@ def prepare_root(source: Path, output: Path, board: Board, *, applications: Path
     font_cache = factory_font_cache_seed(applications)
     # Standby and its wakeup sources are not modeled. Keep the stock monitor's
     # suspend request from freezing userspace while retaining its normal loop.
-    suspend = "mount -o bind /dev/null /sys/power/state || exit 1\n" if board.disable_suspend else ""
+    suspend = (
+        "mount -o bind /dev/null /sys/power/state || exit 1\n" if board.disable_suspend else ""
+    )
 
     def seed(contents: str) -> str:
         marker = "\n#RUNNING AP\n"
         if contents.count(marker) != 1:
             raise ValueError("PocketBook B288 has an unexpected startup script")
-        return contents.replace(marker, (
-            "\nmount -t vfat -o rw,umask=0000,iocharset=utf8 /dev/user_int /mnt/ext1 || exit 1\n"
-            "if [ ! -f /mnt/ext1/system/.qemu-factory-content ]; then\n"
-            f"    tar xzf /ebrmain/fsimage.tar.gz{exclusion} -C /mnt/ext1 || exit 1\n"
-            + font_copy + make_directories + font_cache
-            + "    touch /mnt/ext1/system/.qemu-factory-content || exit 1\n"
-            "    sync\n"
-            "fi\n" + suspend + offline_factory_seed(board) + marker
-        ))
+        return contents.replace(
+            marker,
+            (
+                "\nmount -t vfat -o rw,umask=0000,iocharset=utf8 /dev/user_int /mnt/ext1 || exit 1\n"
+                "if [ ! -f /mnt/ext1/system/.qemu-factory-content ]; then\n"
+                f"    tar xzf /ebrmain/fsimage.tar.gz{exclusion} -C /mnt/ext1 || exit 1\n"
+                + font_copy
+                + make_directories
+                + font_cache
+                + "    touch /mnt/ext1/system/.qemu-factory-content || exit 1\n"
+                "    sync\n"
+                "fi\n" + suspend + offline_factory_seed(board) + marker
+            ),
+        )
+
     rootfs.transform_file(output, "/etc/init.d/rcS", "0100755", seed)
     if board.touch_module:
         # The vendor updater selects the hardware variant's touch module.
         rootfs.run_many(output, [f"symlink /lib/modules/tp.ko {board.touch_module}"], writable=True)
 
 
-def prepare_ioc_applications(source: Path, output: Path, *, model: str,
-                             patch: IOCPatch, maximum_size: int) -> None:
+def prepare_ioc_applications(
+    source: Path, output: Path, *, model: str, patch: IOCPatch, maximum_size: int
+) -> None:
     """Let the selected IOC use its existing unprovisioned serial response."""
     rootfs.copy_source(source, output, maximum_size=maximum_size)
     with tempfile.TemporaryDirectory(prefix=f"{model}-ioc-", dir=output.parent) as temporary:
@@ -371,8 +570,11 @@ def prepare_ioc_applications(source: Path, output: Path, *, model: str,
         patch_offset = patch.file_offset
         with squashfs.open("r+b") as stream:
             header = stream.read(32)
-            if (header[:4] != b"hsqs" or struct.unpack_from("<I", header, 12)[0] != 131072 or
-                    struct.unpack_from("<H", header, 20)[0] != patch.compression):
+            if (
+                header[:4] != b"hsqs"
+                or struct.unpack_from("<I", header, 12)[0] != 131072
+                or struct.unpack_from("<H", header, 20)[0] != patch.compression
+            ):
                 raise ValueError(f"{model} requires its original {patch.release} SquashFS")
             stream.seek(patch.block_offset)
             encoded = bytearray(stream.read(patch.block_size))
@@ -380,10 +582,13 @@ def prepare_ioc_applications(source: Path, output: Path, *, model: str,
                 raise ValueError(f"{model} IOC data block is truncated")
             decoded = bytearray(zlib.decompress(encoded)) if patch.compression == 1 else None
             if decoded is not None:
-                if (len(decoded) != 131072 or decoded[:4] != b"\x7fELF" or
-                        decoded[patch_offset:patch_offset + 4] != patch.original):
+                if (
+                    len(decoded) != 131072
+                    or decoded[:4] != b"\x7fELF"
+                    or decoded[patch_offset : patch_offset + 4] != patch.original
+                ):
                     raise ValueError(f"{model} IOC guard differs from firmware {patch.release}")
-                context = decoded[patch_offset - 16:patch_offset + 20]
+                context = decoded[patch_offset - 16 : patch_offset + 20]
             else:
                 # LZO stores these encrypted words as one literal run. The
                 # release-specific surrounding bytes also guard its location.
@@ -393,9 +598,9 @@ def prepare_ioc_applications(source: Path, output: Path, *, model: str,
             if encoded.count(context) != 1:
                 raise ValueError(f"{model} IOC guard is not a unique literal")
             position = encoded.index(context) + 16
-            encoded[position:position + 4] = patch.replacement
+            encoded[position : position + 4] = patch.replacement
             if decoded is not None:
-                decoded[patch_offset:patch_offset + 4] = patch.replacement
+                decoded[patch_offset : patch_offset + 4] = patch.replacement
                 encoded[-4:] = struct.pack(">I", zlib.adler32(decoded))
                 if zlib.decompress(encoded) != decoded:
                     raise ValueError(f"{model} IOC patch changed unrelated data")
@@ -408,20 +613,18 @@ def build_waveform(name: bytes = b"") -> bytes:
     """Neutral transitions for the emulator's directly rendered EINK output."""
     waveform = bytearray(1024)
     waveform[:0x30] = neutral_waveform_header()[:0x30]
-    waveform[0x1c:0x20] = bytes(4)
+    waveform[0x1C:0x20] = bytes(4)
     waveform[0x20:0x24] = bytes((0x34, 0, 0, 0x34))
     waveform[0x30:0x33] = bytes((0, 35, 85))
     for mode in range(4):
         offset = 0x44 + mode * 8
-        waveform[0x34 + mode * 4:0x38 + mode * 4] = bytes((offset, 0, 0, offset))
+        waveform[0x34 + mode * 4 : 0x38 + mode * 4] = bytes((offset, 0, 0, offset))
         for temperature in range(2):
-            waveform[offset + temperature * 4:offset + temperature * 4 + 4] = b"\x64\0\0\x64"
+            waveform[offset + temperature * 4 : offset + temperature * 4 + 4] = b"\x64\0\0\x64"
     # The vendor module derives shorter modes from the direction of the
     # transitions. Include both polarities and blank lead/trailing frames.
-    levels = [0 if old == new else 1 if new < old else 2
-              for old in range(16) for new in range(16)]
-    frame = bytes(sum(levels[i + j] << (j * 2) for j in range(4))
-                  for i in range(0, 256, 4))
+    levels = [0 if old == new else 1 if new < old else 2 for old in range(16) for new in range(16)]
+    frame = bytes(sum(levels[i + j] << (j * 2) for j in range(4)) for i in range(0, 256, 4))
     packed = bytes(64) + frame * 8 + bytes(64)
     encoded = bytearray()
     position = 0
@@ -433,18 +636,18 @@ def build_waveform(name: bytes = b"") -> bytes:
         position = end
     encoded.append(255)
     encoded.append(sum(encoded) & 255)
-    waveform[0x64:0x64 + len(encoded)] = encoded
+    waveform[0x64 : 0x64 + len(encoded)] = encoded
     if name:
         # The vendor module selects panel timing and color filtering by
         # waveform name: ED070 for the Era, EC078 for the InkPad Color.
         if len(name) > 255 or 0x301 + len(name) > len(waveform):
             raise ValueError("PocketBook B288 waveform name is too long")
-        waveform[0x1c:0x1f] = (0x300).to_bytes(3, "little")
-        waveform[0x300:0x301 + len(name)] = bytes((len(name),)) + name
+        waveform[0x1C:0x1F] = (0x300).to_bytes(3, "little")
+        waveform[0x300 : 0x301 + len(name)] = bytes((len(name),)) + name
     struct.pack_into("<I", waveform, 0, 0)
     struct.pack_into("<I", waveform, 4, len(waveform))
-    waveform[0x1f] = sum(waveform[:0x1f]) & 255
-    waveform[0x2f] = sum(waveform[0x20:0x2f]) & 255
+    waveform[0x1F] = sum(waveform[:0x1F]) & 255
+    waveform[0x2F] = sum(waveform[0x20:0x2F]) & 255
     struct.pack_into("<I", waveform, 0, zlib.crc32(waveform))
     return bytes(waveform)
 
@@ -458,9 +661,18 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     applications = artifacts["applications"]
     if model in IOC_PATCHES:
         applications = output.with_name("prepared-applications.img")
-        prepare_ioc_applications(artifacts["applications"], applications, model=model,
-                                 patch=IOC_PATCHES[model], maximum_size=partitions[4].size)
-    waveform = artifacts["waveform"].read_bytes() if "waveform" in artifacts else build_waveform(board.waveform_name)
+        prepare_ioc_applications(
+            artifacts["applications"],
+            applications,
+            model=model,
+            patch=IOC_PATCHES[model],
+            maximum_size=partitions[4].size,
+        )
+    waveform = (
+        artifacts["waveform"].read_bytes()
+        if "waveform" in artifacts
+        else build_waveform(board.waveform_name)
+    )
     with atomic_output(output) as staging, staging.open("w+b") as disk:
         disk.truncate(DISK_SIZE)
         sunxi.write_mbr(disk, partitions)

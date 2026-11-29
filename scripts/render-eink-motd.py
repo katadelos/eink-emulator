@@ -2,10 +2,9 @@
 """Render the bundled Kindle MOTD using host-side toilet and lolcat."""
 
 import argparse
-from pathlib import Path
 import re
 import subprocess
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECTS = (
@@ -41,11 +40,15 @@ def main() -> None:
     args = parser.parse_args()
     title = subprocess.run(
         ["toilet", "-f", "cyberlarge", "-d", args.font_dir],
-        input=b"  eink\nemulator\n", capture_output=True, check=True,
+        input=b"  eink\nemulator\n",
+        capture_output=True,
+        check=True,
     ).stdout
     rendered = subprocess.run(
         ["lolcat", "-F", "0.5", "-f"],
-        input=title, capture_output=True, check=True,
+        input=title,
+        capture_output=True,
+        check=True,
     ).stdout
     banner = compact_colours(rendered) + b"\nhttps://github.com/katadelos/eink-emulator\n\n"
     for name, description in PROJECTS:

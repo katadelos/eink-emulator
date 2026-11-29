@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Extract unchanged kernel, ramdisk and device-tree payloads for kexec."""
+
 import argparse
 import gzip
 import struct
@@ -26,8 +27,8 @@ def fdt_nodes(data):
             length, name = struct.unpack_from(">2I", data, pos)
             pos += 8
             name += strings
-            key = data[name:data.index(b"\0", name)].decode()
-            nodes["/".join(stack)][key] = data[pos:pos + length]
+            key = data[name : data.index(b"\0", name)].decode()
+            nodes["/".join(stack)][key] = data[pos : pos + length]
             pos = (pos + length + 3) & ~3
         elif token == 9:
             return nodes
@@ -47,7 +48,7 @@ def extract(data):
             if pos + size > len(data):
                 raise ValueError("Truncated Android boot image")
             if size:
-                result[name] = data[pos:pos + size]
+                result[name] = data[pos : pos + size]
             pos += (size + page - 1) & -page
         return result
     if data.startswith(b"\xd0\x0d\xfe\xed"):
@@ -80,7 +81,7 @@ def extract(data):
         size = struct.unpack_from(">I", data, 12)[0]
         if len(data) < 64 + size:
             raise ValueError("Truncated uImage")
-        payload = data[64:64 + size]
+        payload = data[64 : 64 + size]
         if data[31] == 1:
             payload = gzip.decompress(payload)
         elif data[31] != 0:

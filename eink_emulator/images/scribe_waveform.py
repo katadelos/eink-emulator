@@ -10,6 +10,7 @@ PA6 uses the same signed V5 waveform format, 5/5-bit tables and 24-bit working
 buffer as CS8. Stock U-Boot's product fixup selects Y8 and clears cfa-panel;
 it does not change the waveform container or working-buffer format.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,9 +49,18 @@ def _settings(night: bool) -> bytes:
     # extension and reserved byte. The last 16 bytes of the 32-byte prefix
     # are reserved. Values use the driver's documented defaults, not a panel.
     return struct.pack(
-        ">HBBBBHHHHBB", 0x8005 if night else 0x8004,
-        0, 0, 0, 0, _voltage_units(35000), _voltage_units(35000),
-        0, _voltage_units(2000), 0, 0,
+        ">HBBBBHHHHBB",
+        0x8005 if night else 0x8004,
+        0,
+        0,
+        0,
+        0,
+        _voltage_units(35000),
+        _voltage_units(35000),
+        0,
+        _voltage_units(2000),
+        0,
+        0,
     ).ljust(0x20, b"\0")
 
 
@@ -76,11 +86,11 @@ def build_waveform(*, product: str = "cs8") -> bytes:
         raise ValueError(f"unsupported Scribe waveform product: {product}")
     data = bytearray(DATA_START + (TABLE_MODES - 1) * MODE_STRIDE + FRAMES * FRAME_BYTES)
     name = f"SYNTHETIC_{product.upper()}_V50_EMULATOR_ONLY".encode("ascii")
-    data[:len(name)] = name
+    data[: len(name)] = name
     data[0x50] = 0xFF  # WF_MODE_VERSION_TEST, explicit in hwtcon_core.h.
     data[0x53] = 0x02  # Synthetic 5-bit transition input (WAVEFORM_TYPE_5BIT).
-    data[0x56] = 1     # Synthetic revision; not a factory WFM revision.
-    data[0x80:0x80 + len(THRESHOLDS)] = THRESHOLDS
+    data[0x56] = 1  # Synthetic revision; not a factory WFM revision.
+    data[0x80 : 0x80 + len(THRESHOLDS)] = THRESHOLDS
     data[0xA2] = TEMPERATURE_ZONES - 1
     data[0xA4] = 0x50
     data[0xA5] = 0x08
@@ -88,25 +98,32 @@ def build_waveform(*, product: str = "cs8") -> bytes:
     # SV entries are 12 bytes in 16-byte slots. Signed voltage channels are
     # represented as positive magnitudes, exactly as fiti_core.c interprets.
     sv = struct.pack(
-        ">6H", *map(_voltage_units, (24000, 24000, 12000, 12000, 6000, 6000)),
+        ">6H",
+        *map(_voltage_units, (24000, 24000, 12000, 12000, 6000, 6000)),
     )
     for temperature in range(TEMPERATURE_TABLE_ZONES):
         offset = 0xC0 + temperature * 0x10
-        data[offset:offset + len(sv)] = sv
+        data[offset : offset + len(sv)] = sv
         for mode in range(TABLE_MODES):
             table_offset = 4 * (temperature * TABLE_MODES + mode)
             struct.pack_into(
-                ">I", data, ADDRESS_TABLE + table_offset, DATA_START + mode * MODE_STRIDE,
+                ">I",
+                data,
+                ADDRESS_TABLE + table_offset,
+                DATA_START + mode * MODE_STRIDE,
             )
             struct.pack_into(
-                ">I", data, LENGTH_TABLE + table_offset, FRAMES * FRAME_BYTES,
+                ">I",
+                data,
+                LENGTH_TABLE + table_offset,
+                FRAMES * FRAME_BYTES,
             )
 
     frames = _transition_frames()
     for mode in range(TABLE_MODES):
         address = DATA_START + mode * MODE_STRIDE
-        data[address - 0x20:address] = _settings(mode in NIGHT_MODES)
-        data[address:address + len(frames)] = frames
+        data[address - 0x20 : address] = _settings(mode in NIGHT_MODES)
+        data[address : address + len(frames)] = frames
     return bytes(data)
 
 
@@ -119,7 +136,7 @@ def describe_waveform(data: bytes) -> dict[str, object]:
     threshold_count = data[0xA2]
     if not 0 < threshold_count < TEMPERATURE_ZONES:
         raise ValueError("invalid temperature threshold count")
-    thresholds = list(data[0x80:0x80 + threshold_count])
+    thresholds = list(data[0x80 : 0x80 + threshold_count])
     if thresholds != sorted(set(thresholds)):
         raise ValueError("temperature thresholds must increase")
     for temperature in range(TEMPERATURE_TABLE_ZONES):

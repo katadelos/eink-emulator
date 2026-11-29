@@ -19,36 +19,63 @@ def qemu_version(binary: Path) -> str:
     return subprocess.check_output([str(binary), "--version"], text=True).splitlines()[0]
 
 
-def plan_capture(machine: Machine, *, ssh_port: int, wifi_ssh_port: int,
-                 telnet_port: int) -> tuple[dict, dict[str, Path]]:
+def plan_capture(
+    machine: Machine, *, ssh_port: int, wifi_ssh_port: int, telnet_port: int
+) -> tuple[dict, dict[str, Path]]:
     """Return the portable manifest and the host firmware files it needs."""
     definition = model_definition(machine.model)
-    options = LaunchOptions(ssh_port=ssh_port, wifi_ssh_port=wifi_ssh_port,
-                            telnet_port=telnet_port, serial_socket=True, qmp_socket=True)
+    options = LaunchOptions(
+        ssh_port=ssh_port,
+        wifi_ssh_port=wifi_ssh_port,
+        telnet_port=telnet_port,
+        serial_socket=True,
+        qmp_socket=True,
+    )
     # Keep portable firmware and socket paths in the saved QEMU arguments.
     # The display is chosen separately for each host at launch.
     runtime_root = Path("{runtime}")
-    paths = RuntimePaths(runtime_root / "qmp.sock", runtime_root / "serial.sock", runtime_root / "serial.log")
+    paths = RuntimePaths(
+        runtime_root / "qmp.sock", runtime_root / "serial.sock", runtime_root / "serial.log"
+    )
     forwards = host_forwards(definition["network"], options)
-    command, sources = launch_command(machine, definition, runtime=paths, options=options,
-                                      disk=Path("{disk}"), firmware_dir=Path("{bundle}/firmware"),
-                                      forwards={rule.netdev: "{" + rule.netdev + "_forward}" for rule in forwards})
+    command, sources = launch_command(
+        machine,
+        definition,
+        runtime=paths,
+        options=options,
+        disk=Path("{disk}"),
+        firmware_dir=Path("{bundle}/firmware"),
+        forwards={rule.netdev: "{" + rule.netdev + "_forward}" for rule in forwards},
+    )
     manifest = {
-        "format": FORMAT, "status": "booting", "model": machine.model,
-        "profile": machine.profile, "arch": definition.get("qemu_arch", "arm"),
-        "qemu_version": qemu_version(Path(command[0])), "arguments": command[1:],
+        "format": FORMAT,
+        "status": "booting",
+        "model": machine.model,
+        "profile": machine.profile,
+        "arch": definition.get("qemu_arch", "arm"),
+        "qemu_version": qemu_version(Path(command[0])),
+        "arguments": command[1:],
         "host_forwards": [asdict(rule) for rule in forwards],
     }
     return manifest, sources
 
 
-def bundle_arguments(manifest: dict, bundle: Path, runtime: Path, *, forwards: bool = True,
-                     ssh_port: int | None = None, wifi_ssh_port: int | None = None) -> list[str]:
+def bundle_arguments(
+    manifest: dict,
+    bundle: Path,
+    runtime: Path,
+    *,
+    forwards: bool = True,
+    ssh_port: int | None = None,
+    wifi_ssh_port: int | None = None,
+) -> list[str]:
     values = {"bundle": str(bundle), "runtime": str(runtime), "disk": str(runtime / "disk.qcow2")}
     overrides = {"usb": ssh_port, "wifi": wifi_ssh_port}
     for saved in manifest["host_forwards"]:
         rule = HostForward(**saved)
-        values[rule.netdev + "_forward"] = rule.qemu_option(overrides[rule.netdev]) if forwards else ""
+        values[rule.netdev + "_forward"] = (
+            rule.qemu_option(overrides[rule.netdev]) if forwards else ""
+        )
     return [argument.format_map(values) for argument in manifest["arguments"]]
 
 
@@ -60,8 +87,10 @@ def prepare_bundle(bundle: Path, disk: Path, sources: dict[str, Path], manifest:
         try:
             runtime = bundle / "capture"
             runtime.mkdir()
-            subprocess.run([str(QEMU_IMG), "convert", "-O", "qcow2",
-                            str(disk), str(runtime / "disk.qcow2")], check=True)
+            subprocess.run(
+                [str(QEMU_IMG), "convert", "-O", "qcow2", str(disk), str(runtime / "disk.qcow2")],
+                check=True,
+            )
             firmware = bundle / "firmware"
             firmware.mkdir()
             for source in set(sources.values()):

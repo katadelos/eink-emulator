@@ -18,14 +18,21 @@ from .launch import RuntimePaths
 from .qemu import QEMU_IMG
 from .qmp import qmp_status
 from .storage import (
-    Machine, create_overlay, image_references, machine_directory, open_files, read_machine,
-    unused_bases, write_json,
+    Machine,
+    create_overlay,
+    image_references,
+    machine_directory,
+    open_files,
+    read_machine,
+    unused_bases,
+    write_json,
 )
 from .workspace import MACHINES_ROOT, ROOT
 
 
-def create_machine(name: str, model: str, definition: dict[str, Any], *,
-                   profile: str | None, firmware: str | None) -> Machine:
+def create_machine(
+    name: str, model: str, definition: dict[str, Any], *, profile: str | None, firmware: str | None
+) -> Machine:
     profile = parse_profile(profile, definition)
     target = machine_directory(name)
     if target.exists():
@@ -90,7 +97,9 @@ def delete_machine(machine: Machine, *, dry_run: bool) -> list[Path]:
 def reset_machine(machine: Machine, *, dry_run: bool) -> None:
     disk = machine.disk
     if machine.directory.is_symlink() or disk.is_symlink():
-        raise ValueError(f"refusing to reset a symlinked machine directory or disk: {machine.directory.name}")
+        raise ValueError(
+            f"refusing to reset a symlinked machine directory or disk: {machine.directory.name}"
+        )
     if not disk.is_file():
         raise ValueError(f"machine disk is missing: {disk}")
     base = ROOT / machine.base
@@ -100,7 +109,9 @@ def reset_machine(machine: Machine, *, dry_run: bool) -> None:
         raise ValueError("QEMU image tool is not built; run eink build")
     # A snapshot inside this machine can still depend on the overlay.
     check_machine_files(machine, excluding=disk, files=[disk])
-    subprocess.run([str(QEMU_IMG), "info", "--backing-chain", str(base)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [str(QEMU_IMG), "info", "--backing-chain", str(base)], check=True, stdout=subprocess.DEVNULL
+    )
     if dry_run:
         return
 

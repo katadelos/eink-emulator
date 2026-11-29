@@ -19,7 +19,9 @@ from .workspace import BUILD_ROOT, MACHINES_ROOT
 
 def machine_directory(name: str) -> Path:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
-        raise ValueError("machine name must start with a lowercase letter or digit and contain only lowercase letters, digits, '-' or '_'")
+        raise ValueError(
+            "machine name must start with a lowercase letter or digit and contain only lowercase letters, digits, '-' or '_'"
+        )
     return MACHINES_ROOT / name
 
 
@@ -56,8 +58,14 @@ def read_machine(name: str) -> Machine:
     version = data.get("firmware_version")
     if version is not None and not (isinstance(version, str) and ftvdb.valid_version(version)):
         raise ValueError(f"invalid firmware version in machine manifest: {name}")
-    return Machine(directory, model, Path(data["base"]), data.get("profile"), version,
-                   str(data.get("created", "-")))
+    return Machine(
+        directory,
+        model,
+        Path(data["base"]),
+        data.get("profile"),
+        version,
+        str(data.get("created", "-")),
+    )
 
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
@@ -69,8 +77,21 @@ def write_json(path: Path, value: dict[str, Any]) -> None:
 
 def create_overlay(qemu_img: Path, disk: Path, base: Path) -> None:
     relative_base = os.path.relpath(base.resolve(), disk.parent.resolve())
-    subprocess.run([str(qemu_img), "create", "-q", "-f", "qcow2", "-F", "qcow2",
-                    "-b", relative_base, str(disk)], check=True)
+    subprocess.run(
+        [
+            str(qemu_img),
+            "create",
+            "-q",
+            "-f",
+            "qcow2",
+            "-F",
+            "qcow2",
+            "-b",
+            relative_base,
+            str(disk),
+        ],
+        check=True,
+    )
 
 
 @contextmanager
@@ -87,19 +108,26 @@ def storage_lock() -> Iterator[None]:
 def cached_bases(root: Path) -> list[Path]:
     # Symlinks may point into a development workspace; leave those alone.
     return sorted(
-        path for path in (root / "build" / "images").glob("*.qcow2")
+        path
+        for path in (root / "build" / "images").glob("*.qcow2")
         if not path.is_symlink() and path.is_file()
     )
 
 
 def disk_info(qemu_img: Path, path: Path) -> dict:
-    return json.loads(subprocess.check_output(
-        [str(qemu_img), "info", "--output=json", str(path)], text=True,
-    ))
+    return json.loads(
+        subprocess.check_output(
+            [str(qemu_img), "info", "--output=json", str(path)],
+            text=True,
+        )
+    )
 
 
 def base_families(
-    root: Path, qemu_img: Path, *, model: str | None = None,
+    root: Path,
+    qemu_img: Path,
+    *,
+    model: str | None = None,
 ) -> dict[tuple[str, int], list[Path]]:
     """Group standalone bases by model and disk size, oldest first.
 
@@ -128,11 +156,17 @@ def base_families(
 
 
 def write_base(
-    qemu_img: Path, source: Path, source_format: str, destination: Path,
-    *, backing: Path | None = None,
+    qemu_img: Path,
+    source: Path,
+    source_format: str,
+    destination: Path,
+    *,
+    backing: Path | None = None,
 ) -> None:
     """Atomically install a checked base, preserving all guest-visible bytes."""
-    fd, name = tempfile.mkstemp(prefix=f".{destination.stem}-", suffix=".tmp", dir=destination.parent)
+    fd, name = tempfile.mkstemp(
+        prefix=f".{destination.stem}-", suffix=".tmp", dir=destination.parent
+    )
     os.close(fd)
     temporary = Path(name)
 
@@ -141,21 +175,50 @@ def write_base(
 
     try:
         if backing is None:
-            run("convert", "-f", source_format, "-O", "qcow2", "-S", "4k", str(source), str(temporary))
+            run(
+                "convert",
+                "-f",
+                source_format,
+                "-O",
+                "qcow2",
+                "-S",
+                "4k",
+                str(source),
+                str(temporary),
+            )
         else:
             # Safe rebase of an empty overlay computes the differences between
             # source and backing. convert -b alone does NOT deduplicate them.
-            run("create", "-q", "-f", "qcow2", "-F", source_format,
-                "-b", str(source.resolve()), str(temporary))
-            run("rebase", "-f", "qcow2", "-F", "qcow2",
-                "-b", os.path.relpath(backing.resolve(), destination.parent.resolve()), str(temporary))
+            run(
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                "-F",
+                source_format,
+                "-b",
+                str(source.resolve()),
+                str(temporary),
+            )
+            run(
+                "rebase",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                os.path.relpath(backing.resolve(), destination.parent.resolve()),
+                str(temporary),
+            )
         run("check", "-q", "-f", "qcow2", str(temporary))
         run("compare", "-q", "-f", source_format, "-F", "qcow2", str(source), str(temporary))
         if destination.exists():
             if source == destination and temporary.stat().st_blocks >= destination.stat().st_blocks:
                 return
             if open_files([destination]):
-                raise SystemExit(f"base is in use; stop its machines before compacting: {destination}")
+                raise SystemExit(
+                    f"base is in use; stop its machines before compacting: {destination}"
+                )
         temporary.chmod(0o444)
         temporary.replace(destination)
     finally:
@@ -184,10 +247,10 @@ def image_references(root: Path, qemu_img: Path, *, excluding: Path | None = Non
             continue
         visited.add(resolved)
         children[:] = [
-            name for name in children
-            if name != ".git" and (
-                not (parent / name).is_symlink() or (parent / name).resolve().is_relative_to(root)
-            )
+            name
+            for name in children
+            if name != ".git"
+            and (not (parent / name).is_symlink() or (parent / name).resolve().is_relative_to(root))
         ]
         for name in names:
             path = parent / name
@@ -212,7 +275,8 @@ def image_references(root: Path, qemu_img: Path, *, excluding: Path | None = Non
     for path in sorted(roots):
         result = subprocess.run(
             [str(qemu_img), "info", "-U", "--output=json", "--backing-chain", str(path)],
-            text=True, capture_output=True,
+            text=True,
+            capture_output=True,
         )
         if result.returncode:
             raise SystemExit(f"cannot inspect backing chain for {path}: {result.stderr.strip()}")
@@ -236,15 +300,20 @@ def open_files(paths: list[Path]) -> set[Path]:
         with probe.open("rb"):
             result = subprocess.run(
                 ["lsof", "-Fn", "--", str(probe), *(str(path) for path in paths)],
-                text=True, capture_output=True,
+                text=True,
+                capture_output=True,
             )
     except FileNotFoundError:
         raise SystemExit("lsof is required to check for disks in use before deleting images")
     if result.returncode not in {0, 1} or result.stderr.strip():
         raise SystemExit(f"cannot check for open disks: {result.stderr.strip()}")
-    opened = {Path(line[1:]).resolve() for line in result.stdout.splitlines() if line.startswith("n")}
+    opened = {
+        Path(line[1:]).resolve() for line in result.stdout.splitlines() if line.startswith("n")
+    }
     if probe not in opened:
-        raise SystemExit("cannot check for open disks: lsof cannot inspect this process; run outside the restricted sandbox")
+        raise SystemExit(
+            "cannot check for open disks: lsof cannot inspect this process; run outside the restricted sandbox"
+        )
     return opened - {probe}
 
 

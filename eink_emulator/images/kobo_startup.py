@@ -7,8 +7,9 @@ from . import rootfs
 
 
 def recover_root(image: Path, *, force: bool = False) -> None:
-    result = subprocess.run([rootfs.find_debugfs().with_name("e2fsck"),
-                             "-fp" if force else "-p", image])
+    result = subprocess.run(
+        [rootfs.find_debugfs().with_name("e2fsck"), "-fp" if force else "-p", image]
+    )
     if result.returncode not in (0, 1):
         raise ValueError(f"Could not recover the root filesystem: {image}")
 

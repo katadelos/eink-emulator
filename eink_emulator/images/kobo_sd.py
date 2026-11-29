@@ -1,4 +1,5 @@
 """Carve and rebuild supported Kobo SD cards without copying their userstore."""
+
 from __future__ import annotations
 
 import struct
@@ -31,24 +32,39 @@ class Board:
     bootloader_name: str
     rom_plugin: bool
     root_partition_type: int = 0x83
-    user_partition_types: tuple[int, ...] = (0x0b, 0x0c)
+    user_partition_types: tuple[int, ...] = (0x0B, 0x0C)
     display_resolution: int | None = None
     wait_for_battery: bool = False
 
 
 BOARDS = {
-    "kobo-glo": Board("kobo-glo", "Glo", 24, 0x70000000,
-                      "u-boot.bin", True),
-    "kobo-clara-hd": Board("kobo-clara-hd", "Clara HD", 74, 0x80000000,
-                           "u-boot.imx", False),
-    "kobo-aura-hd": Board("kobo-aura-hd", "Aura HD", 28, 0x70000000,
-                          "u-boot.bin", True),
+    "kobo-glo": Board("kobo-glo", "Glo", 24, 0x70000000, "u-boot.bin", True),
+    "kobo-clara-hd": Board("kobo-clara-hd", "Clara HD", 74, 0x80000000, "u-boot.imx", False),
+    "kobo-aura-hd": Board("kobo-aura-hd", "Aura HD", 28, 0x70000000, "u-boot.bin", True),
     # Both E60Q9X captures label their ext rootfs as FAT32.
-    "kobo-glo-hd": Board("kobo-glo-hd", "Glo HD", 46, 0x80000000,
-                         "u-boot.imx", False, 0x0b, display_resolution=5, wait_for_battery=True),
-    "kobo-touch-2": Board("kobo-touch-2", "Touch 2.0", 46, 0x80000000,
-                          "u-boot.imx", False, 0x0b, (0x07, 0x0b, 0x0c),
-                          display_resolution=0, wait_for_battery=True),
+    "kobo-glo-hd": Board(
+        "kobo-glo-hd",
+        "Glo HD",
+        46,
+        0x80000000,
+        "u-boot.imx",
+        False,
+        0x0B,
+        display_resolution=5,
+        wait_for_battery=True,
+    ),
+    "kobo-touch-2": Board(
+        "kobo-touch-2",
+        "Touch 2.0",
+        46,
+        0x80000000,
+        "u-boot.imx",
+        False,
+        0x0B,
+        (0x07, 0x0B, 0x0C),
+        display_resolution=0,
+        wait_for_battery=True,
+    ),
 }
 
 
@@ -65,7 +81,9 @@ class Partition:
 
 
 def parse_layout(
-    mbr: bytes, *, board: Board | None = None,
+    mbr: bytes,
+    *,
+    board: Board | None = None,
 ) -> tuple[Partition, Partition, Partition]:
     """Validate two system partitions followed by the original userstore."""
     if len(mbr) != SECTOR_SIZE or mbr[510:512] != b"\x55\xaa":
@@ -76,7 +94,7 @@ def parse_layout(
     root_types = {profile.root_partition_type for profile in profiles}
     user_types = {t for profile in profiles for t in profile.user_partition_types}
     for index, types in enumerate((root_types, {0x83}, user_types)):
-        entry = mbr[446 + index * 16:462 + index * 16]
+        entry = mbr[446 + index * 16 : 462 + index * 16]
         start, sectors = struct.unpack_from("<II", entry, 8)
         partition = Partition(start, sectors, entry[4])
         if entry[0] not in (0, 0x80) or partition.type not in types:
@@ -91,8 +109,7 @@ def parse_layout(
 
 
 def identify_board(hwconfig: bytes) -> Board:
-    if (len(hwconfig) != SECTOR_SIZE or hwconfig[:10] != b"HW CONFIG " or
-            hwconfig[15] < 1):
+    if len(hwconfig) != SECTOR_SIZE or hwconfig[:10] != b"HW CONFIG " or hwconfig[15] < 1:
         raise ValueError("Missing Netronix hardware configuration")
     pcb = hwconfig[16]
     for board in BOARDS.values():
@@ -100,7 +117,8 @@ def identify_board(hwconfig: bytes) -> Board:
             # Kobo's kobo_config.sh distinguishes Pika and Alyssum on PCB 46
             # by the Netronix DisplayResolution field (index 31).
             if board.display_resolution is None or (
-                    hwconfig[15] > 31 and hwconfig[16 + 31] == board.display_resolution):
+                hwconfig[15] > 31 and hwconfig[16 + 31] == board.display_resolution
+            ):
                 return board
     raise ValueError(f"Unsupported Kobo hardware configuration: PCB {pcb}")
 
@@ -110,8 +128,11 @@ def extract_uboot(region: bytes, board: Board) -> bytes:
     limit = min(HWCFG_OFFSET, len(region))
 
     def header(offset: int) -> tuple[int, int, int, int, int, int]:
-        if (offset < 0 or offset + 0x20 > limit or
-                region[offset:offset + 4] != b"\xd1\x00\x20\x40"):
+        if (
+            offset < 0
+            or offset + 0x20 > limit
+            or region[offset : offset + 4] != b"\xd1\x00\x20\x40"
+        ):
             raise ValueError(f"Missing i.MX U-Boot IVT at byte {offset:#x}")
         entry = struct.unpack_from("<I", region, offset + 4)[0]
         boot_data, address = struct.unpack_from("<II", region, offset + 0x10)
@@ -138,16 +159,24 @@ def extract_uboot(region: bytes, board: Board) -> bytes:
         begin = ivt
         end = ivt + size - (address - start)
         load_address = address
-    if (plugin or address < start or begin < 0 or begin > ivt or
-            end < max(ivt + 0x20, data_offset + 12) or end > limit or
-            not board.ram_base <= load_address < load_address + end - begin <= board.ram_base + 512 * 1024**2 or
-            not load_address <= entry < load_address + end - begin):
+    if (
+        plugin
+        or address < start
+        or begin < 0
+        or begin > ivt
+        or end < max(ivt + 0x20, data_offset + 12)
+        or end > limit
+        or not board.ram_base
+        <= load_address
+        < load_address + end - begin
+        <= board.ram_base + 512 * 1024**2
+        or not load_address <= entry < load_address + end - begin
+    ):
         raise ValueError(f"Invalid {board.description} U-Boot extent or entry point")
     return region[begin:end]
 
 
-def prepare_root(source: Path, output: Path, *, size: int, board: Board,
-                 sideloaded: bool) -> None:
+def prepare_root(source: Path, output: Path, *, size: int, board: Board, sideloaded: bool) -> None:
     rootfs.copy_source(source, output, maximum_size=size)
     kobo_startup.recover_root(output)
     rootfs.run(output, "rm /etc/udev.tgz", writable=True)
@@ -155,10 +184,11 @@ def prepare_root(source: Path, output: Path, *, size: int, board: Board,
     kobo_startup.prepare_usb_telnet(output, sideloaded=sideloaded, after=after)
 
 
-def build(output: Path, artifacts: dict[str, Path], *, model: str,
-          sideloaded: bool = False) -> None:
+def build(
+    output: Path, artifacts: dict[str, Path], *, model: str, sideloaded: bool = False
+) -> None:
     region = artifacts["boot_region"].read_bytes()
-    board = identify_board(region[HWCFG_OFFSET:HWCFG_OFFSET + SECTOR_SIZE])
+    board = identify_board(region[HWCFG_OFFSET : HWCFG_OFFSET + SECTOR_SIZE])
     root, recovery, user = parse_layout(region[:SECTOR_SIZE], board=board)
     if len(region) != root.start * SECTOR_SIZE:
         raise ValueError("Kobo SD image requires the complete region before partition 1")
@@ -173,8 +203,13 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str,
             if stream.read(2) != b"\x53\xef":
                 raise ValueError(f"{source.name} is not an ext filesystem")
     prepared = output.with_name("prepared-rootfs.img")
-    prepare_root(artifacts["rootfs"], prepared, size=root.sectors * SECTOR_SIZE,
-                 board=board, sideloaded=sideloaded)
+    prepare_root(
+        artifacts["rootfs"],
+        prepared,
+        size=root.sectors * SECTOR_SIZE,
+        board=board,
+        sideloaded=sideloaded,
+    )
     user_end = user.start + USERSTORE_SIZE // SECTOR_SIZE
     # QEMU's SD card requires a power-of-two capacity. Leave any padding
     # unpartitioned; partition 3 itself remains exactly 1 GiB.

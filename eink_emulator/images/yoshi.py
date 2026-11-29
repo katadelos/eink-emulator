@@ -12,7 +12,6 @@ from . import rootfs
 from .common import atomic_output
 from .fat import write_fat32_headers
 
-
 SECTOR_SIZE = 512
 EMMC_SIZE = 2 * 1024 * 1024 * 1024
 KERNEL_OFFSET = 0x41000
@@ -52,7 +51,9 @@ def partition_entry(
 
 
 def write_partition_table(
-    disk: BinaryIO, *, disk_signature: int | None = None,
+    disk: BinaryIO,
+    *,
+    disk_signature: int | None = None,
     chs: bytes = b"\x03\xd0\xff",
 ) -> None:
     mbr = bytearray(SECTOR_SIZE)
@@ -60,17 +61,13 @@ def write_partition_table(
         struct.pack_into("<I", mbr, 440, disk_signature)
     for index, partition in enumerate(PARTITIONS):
         offset = 446 + index * 16
-        mbr[offset:offset + 16] = partition_entry(
-            *partition, start_chs=chs, end_chs=chs
-        )
+        mbr[offset : offset + 16] = partition_entry(*partition, start_chs=chs, end_chs=chs)
     mbr[510:512] = b"\x55\xaa"
     disk.seek(0)
     disk.write(mbr)
 
 
-def write_kernel_and_rootfs(
-    disk: BinaryIO, kernel: Path, rootfs: Path
-) -> None:
+def write_kernel_and_rootfs(disk: BinaryIO, kernel: Path, rootfs: Path) -> None:
     disk.seek(KERNEL_OFFSET)
     with kernel.open("rb") as source:
         shutil.copyfileobj(source, disk, 8 * 1024 * 1024)
@@ -99,8 +96,23 @@ def provision_userstore(disk: BinaryIO) -> None:
     boot = bytearray(SECTOR_SIZE)
     boot[0:3] = b"\xeb\x58\x90"
     boot[3:11] = b"mkdosfs\x00"
-    struct.pack_into("<HBHBHHBHHHII", boot, 11, SECTOR_SIZE, 16, USERSTORE_RESERVED,
-                     2, 0, 0, 0xF8, 0, 32, 64, 0, inner_sectors)
+    struct.pack_into(
+        "<HBHBHHBHHHII",
+        boot,
+        11,
+        SECTOR_SIZE,
+        16,
+        USERSTORE_RESERVED,
+        2,
+        0,
+        0,
+        0xF8,
+        0,
+        32,
+        64,
+        0,
+        inner_sectors,
+    )
     struct.pack_into("<IHHIHH", boot, 36, USERSTORE_FAT_SECTORS, 0, 0, 2, 1, 6)
     boot[66] = 0x29
     struct.pack_into("<I", boot, 67, 2)
@@ -108,8 +120,9 @@ def provision_userstore(disk: BinaryIO) -> None:
     boot[82:90] = b"FAT32   "
     boot[510:512] = b"\x55\xaa"
 
-    write_fat32_headers(disk, filesystem_sector * SECTOR_SIZE, boot,
-                        free_clusters=0xFFFFFFFF, next_cluster=2)
+    write_fat32_headers(
+        disk, filesystem_sector * SECTOR_SIZE, boot, free_clusters=0xFFFFFFFF, next_cluster=2
+    )
     fat_prefix = bytes.fromhex("f8ffff0fffffff0ff8ffff0f")
     first_fat = filesystem_sector + USERSTORE_RESERVED
     for fat_sector in (first_fat, first_fat + USERSTORE_FAT_SECTORS):
@@ -117,7 +130,9 @@ def provision_userstore(disk: BinaryIO) -> None:
         disk.write(fat_prefix)
 
 
-def build(output: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+def build(
+    output: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path
+) -> None:
     board = definition["builder"]
     tequila = board == "tequila"
     kernel = artifacts["kernel"]

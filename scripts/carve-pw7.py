@@ -17,12 +17,13 @@ from eink_emulator.images.ao5 import ROOTFS_SIZES
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dump", type=Path)
-    parser.add_argument("--output", type=Path,
-                        default=ROOT / "firmware/kindle-paperwhite-7")
+    parser.add_argument("--output", type=Path, default=ROOT / "firmware/kindle-paperwhite-7")
     args = parser.parse_args()
     carve_ao5_dump(
-        args.dump.resolve(), args.output.resolve(),
-        rootfs_size=ROOTFS_SIZES["amaro"], rootfs_package="com.lab126.eink.amaro.os",
+        args.dump.resolve(),
+        args.output.resolve(),
+        rootfs_size=ROOTFS_SIZES["amaro"],
+        rootfs_package="com.lab126.eink.amaro.os",
     )
     print(f"PW7 firmware: {args.output.resolve()}")
 

@@ -17,12 +17,13 @@ from eink_emulator.images.ao5 import ROOTFS_SIZES
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dump", type=Path)
-    parser.add_argument("--output", type=Path,
-                        default=ROOT / "firmware/kindle-colorsoft-2")
+    parser.add_argument("--output", type=Path, default=ROOT / "firmware/kindle-colorsoft-2")
     args = parser.parse_args()
     carve_ao5_dump(
-        args.dump.resolve(), args.output.resolve(),
-        rootfs_size=ROOTFS_SIZES["julep"], rootfs_package="com.lab126.eink.julep.os",
+        args.dump.resolve(),
+        args.output.resolve(),
+        rootfs_size=ROOTFS_SIZES["julep"],
+        rootfs_package="com.lab126.eink.julep.os",
         quickboot=True,
     )
     print(f"Colorsoft 2 firmware: {args.output.resolve()}")

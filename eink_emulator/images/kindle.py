@@ -25,13 +25,22 @@ BUILDERS = {
 }
 
 ROOTFS_LIMITS = {
-    "bellatrix": bellatrix.ROOTFS_SIZE, "jaeger": 512 * 1024**2, "stinger": 512 * 1024**2,
-    "tequila": yoshi.ROOTFS_SIZE, "celeste": yoshi.ROOTFS_SIZE, "whitney": yoshi.ROOTFS_SIZE,
+    "bellatrix": bellatrix.ROOTFS_SIZE,
+    "jaeger": 512 * 1024**2,
+    "stinger": 512 * 1024**2,
+    "tequila": yoshi.ROOTFS_SIZE,
+    "celeste": yoshi.ROOTFS_SIZE,
+    "whitney": yoshi.ROOTFS_SIZE,
 }
 
 
-def build(output: Path, artifacts: dict[str, Path], *, definition: dict[str, Any],
-          assemble: Callable[[Path, dict[str, Path], dict[str, Any], Path], None]) -> None:
+def build(
+    output: Path,
+    artifacts: dict[str, Path],
+    *,
+    definition: dict[str, Any],
+    assemble: Callable[[Path, dict[str, Path], dict[str, Any], Path], None],
+) -> None:
     builder = definition["builder"]
     with tempfile.TemporaryDirectory(prefix="kindle-rootfs-", dir=output.parent) as temporary:
         prepared = Path(temporary) / "rootfs.img"

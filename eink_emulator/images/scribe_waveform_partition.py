@@ -3,6 +3,7 @@
 The factory loader reads waveform_to_use/*.wrf.gz directly. OTA WF01/SP01
 wrappers are installation containers and must not be put around this file.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -28,8 +29,7 @@ def directory_entry(name: bytes, attribute: int, cluster: int, size: int) -> byt
     return bytes(entry)
 
 
-def long_entry(name: str, short: bytes, attribute: int,
-               cluster: int, size: int = 0) -> bytes:
+def long_entry(name: str, short: bytes, attribute: int, cluster: int, size: int = 0) -> bytes:
     """VFAT long-name entries followed by their matching short-name entry."""
     raw = name.encode("utf-16le")
     units = list(struct.unpack(f"<{len(raw) // 2}H", raw))
@@ -47,7 +47,7 @@ def long_entry(name: str, short: bytes, attribute: int,
         entry[0] = index | (0x40 if index == count else 0)
         entry[11] = 0x0F
         entry[13] = checksum
-        chars = units[(index - 1) * 13:index * 13]
+        chars = units[(index - 1) * 13 : index * 13]
         struct.pack_into("<5H", entry, 1, *chars[:5])
         struct.pack_into("<6H", entry, 14, *chars[5:11])
         struct.pack_into("<2H", entry, 28, *chars[11:])
@@ -56,9 +56,14 @@ def long_entry(name: str, short: bytes, attribute: int,
     return bytes(result)
 
 
-def build(output: Path, waveform: Path, *, size_mib: int = 64,
-          partition_start: int = 0,
-          volume_label: str = "CS8 WAVEFRM") -> dict[str, int | str]:
+def build(
+    output: Path,
+    waveform: Path,
+    *,
+    size_mib: int = 64,
+    partition_start: int = 0,
+    volume_label: str = "CS8 WAVEFRM",
+) -> dict[str, int | str]:
     label = volume_label.encode("ascii")
     if len(label) != 11 or any(c < 32 or c > 126 for c in label):
         raise ValueError("FAT volume label must contain eleven ASCII characters")
@@ -91,8 +96,23 @@ def build(output: Path, waveform: Path, *, size_mib: int = 64,
     boot = bytearray(SECTOR)
     boot[:3] = b"\xeb\x58\x90"
     boot[3:11] = b"EINKEMU "
-    struct.pack_into("<HBHBHHBHHHII", boot, 11, SECTOR, 1, reserved, fats,
-                     0, 0, 0xF8, 0, 63, 255, partition_start, sectors)
+    struct.pack_into(
+        "<HBHBHHBHHHII",
+        boot,
+        11,
+        SECTOR,
+        1,
+        reserved,
+        fats,
+        0,
+        0,
+        0xF8,
+        0,
+        63,
+        255,
+        partition_start,
+        sectors,
+    )
     struct.pack_into("<IHHIHH", boot, 36, fat_sectors, 0, 0, 2, 1, 6)
     boot[64:67] = b"\x80\0\x29"
     struct.pack_into("<I", boot, 67, 0x43533857)
@@ -107,8 +127,7 @@ def build(output: Path, waveform: Path, *, size_mib: int = 64,
     fat = bytearray(fat_sectors * SECTOR)
     struct.pack_into("<4I", fat, 0, 0x0FFFFFF8, EOC, EOC, EOC)
     for cluster in range(4, 4 + count):
-        struct.pack_into("<I", fat, cluster * 4,
-                         cluster + 1 if cluster < 3 + count else EOC)
+        struct.pack_into("<I", fat, cluster * 4, cluster + 1 if cluster < 3 + count else EOC)
     root = directory_entry(label, 8, 0, 0)
     root += long_entry("waveform_to_use", b"WAVEFO~1   ", 0x10, 3)
     # This is the stock successful-install marker. Never set WFM_DIRTY_FLAG.
@@ -122,29 +141,55 @@ def build(output: Path, waveform: Path, *, size_mib: int = 64,
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("wb") as stream:
         stream.truncate(sectors * SECTOR)
-        for sector, data in ((0, boot), (1, info), (6, boot), (7, info),
-                             (reserved, fat), (reserved + fat_sectors, fat),
-                             (data_start, root), (data_start + 1, directory),
-                             (data_start + 2, payload)):
+        for sector, data in (
+            (0, boot),
+            (1, info),
+            (6, boot),
+            (7, info),
+            (reserved, fat),
+            (reserved + fat_sectors, fat),
+            (data_start, root),
+            (data_start + 1, directory),
+            (data_start + 2, payload),
+        ):
             stream.seek(sector * SECTOR)
             stream.write(data)
-    return {"image": str(output), "bytes": sectors * SECTOR,
-            "waveform": f"/waveform_to_use/{waveform.name}",
-            "compressed_bytes": len(payload), "raw_bytes": len(raw),
-            "fat_sectors": fat_sectors, "clusters": clusters}
+    return {
+        "image": str(output),
+        "bytes": sectors * SECTOR,
+        "waveform": f"/waveform_to_use/{waveform.name}",
+        "compressed_bytes": len(payload),
+        "raw_bytes": len(raw),
+        "fat_sectors": fat_sectors,
+        "clusters": clusters,
+    }
 
 
 def main() -> None:
     import json
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("waveform", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--size-mib", type=int, default=64)
-    parser.add_argument("--partition-start", type=int, default=0,
-                        help="partition start LBA for the FAT hidden-sector field")
+    parser.add_argument(
+        "--partition-start",
+        type=int,
+        default=0,
+        help="partition start LBA for the FAT hidden-sector field",
+    )
     args = parser.parse_args()
-    print(json.dumps(build(args.output, args.waveform, size_mib=args.size_mib,
-                           partition_start=args.partition_start), indent=2))
+    print(
+        json.dumps(
+            build(
+                args.output,
+                args.waveform,
+                size_mib=args.size_mib,
+                partition_start=args.partition_start,
+            ),
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

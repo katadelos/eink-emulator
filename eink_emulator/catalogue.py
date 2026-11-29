@@ -35,7 +35,9 @@ def parse_profile(value: str | None, definition: dict[str, Any]) -> str | None:
             raise ValueError("--profile is not supported by this model")
         return None
     if not value:
-        raise ValueError("--profile is required for this model (choose from: " + ", ".join(supported) + ")")
+        raise ValueError(
+            "--profile is required for this model (choose from: " + ", ".join(supported) + ")"
+        )
     if value not in supported:
         raise ValueError(f"unsupported profile '{value}' (choose from: {', '.join(supported)})")
     return value

@@ -47,7 +47,10 @@ def carve_boot_image(source: Path, output: Path) -> None:
 
 
 def carve_dump(
-    *, package: Path, destination: Path, definition: dict[str, Any],
+    *,
+    package: Path,
+    destination: Path,
+    definition: dict[str, Any],
     boot_image: Path,
 ) -> dict[str, Path]:
     """Carve the supplied KT7 dump into conventional firmware files."""
@@ -67,8 +70,10 @@ def carve_dump(
     for role, source in import_spec.items():
         spec = {"source": source} if isinstance(source, str) else source
         offset, size = spec.get("offset", 0), spec.get("size")
-        if not isinstance(offset, int) or offset < 0 or (
-            size is not None and (not isinstance(size, int) or size <= 0)
+        if (
+            not isinstance(offset, int)
+            or offset < 0
+            or (size is not None and (not isinstance(size, int) or size <= 0))
         ):
             raise SystemExit(f"invalid dump image range for {role}")
         sources.setdefault(PurePosixPath(spec["source"]).as_posix(), []).append(
@@ -77,7 +82,8 @@ def carve_dump(
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix=f".{destination.name}-import-", dir=destination.parent,
+        prefix=f".{destination.name}-import-",
+        dir=destination.parent,
     ) as temporary:
         prepared = Path(temporary) / "prepared"
         prepared.mkdir()
@@ -88,11 +94,16 @@ def carve_dump(
                 if roles is None:
                     continue
                 if not member.isfile() or not member.size:
-                    raise SystemExit(f"firmware dump artifact is not a regular image: {member.name}")
+                    raise SystemExit(
+                        f"firmware dump artifact is not a regular image: {member.name}"
+                    )
                 for role, offset, size in roles:
                     if role in installed:
                         raise SystemExit(f"firmware dump contains duplicate {role}: {member.name}")
-                    if offset + (size or member.size - offset) > member.size or offset >= member.size:
+                    if (
+                        offset + (size or member.size - offset) > member.size
+                        or offset >= member.size
+                    ):
                         raise SystemExit(f"firmware dump image range exceeds {member.name}: {role}")
                 with archive.extractfile(member) as source:
                     if len(roles) == 1 and roles[0][1:] == (0, None):
@@ -115,15 +126,18 @@ def carve_dump(
                                     while remaining:
                                         chunk = partition.read(min(remaining, 8 * 1024 * 1024))
                                         if not chunk:
-                                            raise SystemExit(f"short read from firmware dump: {member.name}")
+                                            raise SystemExit(
+                                                f"short read from firmware dump: {member.name}"
+                                            )
                                         target.write(chunk)
                                         remaining -= len(chunk)
                 installed.update({role: destination / required[role][0] for role, _, _ in roles})
         missing = set(import_spec) - set(installed)
         if missing:
-            raise SystemExit("firmware dump is missing: " + ", ".join(
-                f"{role} ({import_spec[role]})" for role in sorted(missing)
-            ))
+            raise SystemExit(
+                "firmware dump is missing: "
+                + ", ".join(f"{role} ({import_spec[role]})" for role in sorted(missing))
+            )
         if rootfs_extract := definition.get("rootfs_extract"):
             extract_rootfs_firmware(prepared, definition)
             installed.update({role: destination / required[role][0] for role in rootfs_extract})
@@ -139,17 +153,29 @@ def carve_dump(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dump", type=Path, help="KT7 partition-dump tar archive")
-    parser.add_argument("--boot-image", type=Path, required=True,
-                        help="matching kernel partition containing the signed FIT")
-    parser.add_argument("--output", type=Path, default=ROOT / "firmware" / MODEL,
-                        help="new output directory (default: firmware/kindle-basic-2026)")
+    parser.add_argument(
+        "--boot-image",
+        type=Path,
+        required=True,
+        help="matching kernel partition containing the signed FIT",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=ROOT / "firmware" / MODEL,
+        help="new output directory (default: firmware/kindle-basic-2026)",
+    )
     args = parser.parse_args()
     if not args.boot_image.is_file():
         parser.error(f"kernel partition does not exist: {args.boot_image}")
     definition = json.loads((ROOT / "models.json").read_text())[MODEL]
     definition["dump_import"] = DUMP_IMPORT
-    installed = carve_dump(package=args.dump.resolve(), destination=args.output.resolve(),
-                           definition=definition, boot_image=args.boot_image.resolve())
+    installed = carve_dump(
+        package=args.dump.resolve(),
+        destination=args.output.resolve(),
+        definition=definition,
+        boot_image=args.boot_image.resolve(),
+    )
     print(f"carved KT7 firmware into {args.output.resolve()}:")
     for role, path in installed.items():
         print(f"  {role}: {path}")

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import re
+from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -26,9 +26,11 @@ def discover_commands(root: Path) -> dict[str, LocalCommand]:
                     raise ValueError(f"invalid command name: {name}")
                 if name in commands:
                     raise ValueError(f"duplicate command: {name}")
-                if (not isinstance(entry, dict) or
-                        not isinstance(entry.get("script"), str) or
-                        not isinstance(entry.get("help"), str)):
+                if (
+                    not isinstance(entry, dict)
+                    or not isinstance(entry.get("script"), str)
+                    or not isinstance(entry.get("help"), str)
+                ):
                     raise ValueError(f"{name} needs script and help strings")
                 directory = manifest.parent.resolve()
                 script = (directory / entry["script"]).resolve()

@@ -1,4 +1,5 @@
 """Compact Elipsa 2E eMMC, using stock FIT firmware and partition dumps."""
+
 from __future__ import annotations
 
 import struct
@@ -21,13 +22,19 @@ def prepare_root(source: Path, output: Path, *, sideloaded: bool) -> None:
     # transactions. Replaying those resurrects old inode mappings over current
     # files. Validate the captured filesystem directly, on our disposable copy.
     rootfs.run(output, "feature -needs_recovery", writable=True)
-    subprocess.run([str(rootfs.find_debugfs().with_name("tune2fs")),
-                    "-O", "^has_journal", str(output)], check=True)
+    subprocess.run(
+        [str(rootfs.find_debugfs().with_name("tune2fs")), "-O", "^has_journal", str(output)],
+        check=True,
+    )
     kobo_startup.recover_root(output, force=True)
     rootfs.run(output, "rm /etc/udev.tgz", writable=True)
-    rootfs.install_overrides(image=output, group="elipsa2e", replacements={
-        "/etc/init.d/qemu-usb-network": ("etc/init.d/qemu-usb-network", "0100755"),
-    })
+    rootfs.install_overrides(
+        image=output,
+        group="elipsa2e",
+        replacements={
+            "/etc/init.d/qemu-usb-network": ("etc/init.d/qemu-usb-network", "0100755"),
+        },
+    )
 
     commands = ["/etc/init.d/qemu-usb-network"]
     if sideloaded:
@@ -44,7 +51,7 @@ def write_gpt(disk, region: bytes) -> None:
     table_lba, count, entry_size = struct.unpack_from("<QII", header, 72)
     if count != 128 or entry_size != 128 or table_lba != 2:
         raise ValueError("Unexpected Elipsa 2E GPT geometry")
-    table = bytearray(region[table_lba * 512:table_lba * 512 + count * entry_size])
+    table = bytearray(region[table_lba * 512 : table_lba * 512 + count * entry_size])
     last = DISK_SIZE // 512 - 1
     for index, (role, (start, sectors)) in enumerate(LAYOUT.items()):
         offset = index * entry_size + 32
@@ -75,8 +82,9 @@ def build(output: Path, artifacts: dict[str, Path], *, sideloaded: bool = False)
     prepared = output.with_name("prepared-rootfs.img")
     prepare_root(artifacts["rootfs"], prepared, sideloaded=sideloaded)
     waveform = output.with_suffix(".waveform.img")
-    ntx_waveform.write_partition(waveform, bellatrix_waveform.build_waveform("elipsa2e"),
-                                 LAYOUT["waveform"][1] * 512)
+    ntx_waveform.write_partition(
+        waveform, bellatrix_waveform.build_waveform("elipsa2e"), LAYOUT["waveform"][1] * 512
+    )
     sources = artifacts | {"rootfs": prepared, "waveform": waveform}
     with atomic_output(output) as staging, staging.open("wb") as disk:
         disk.truncate(DISK_SIZE)

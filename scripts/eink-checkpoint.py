@@ -20,7 +20,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from eink_emulator.checkpoint import FORMAT, bundle_arguments, plan_capture, prepare_bundle, qemu_version
+from eink_emulator.checkpoint import (
+    FORMAT,
+    bundle_arguments,
+    plan_capture,
+    prepare_bundle,
+    qemu_version,
+)
 from eink_emulator.launch import display_args
 from eink_emulator.qemu import QEMU_IMG, QEMU_SYSTEMS
 from eink_emulator.qmp import QMPClient, QMPError
@@ -38,7 +44,9 @@ def checked_path(value: str) -> Path:
 def read_bundle(bundle: Path, status: str) -> dict:
     manifest = json.loads((bundle / "checkpoint.json").read_text())
     if manifest["format"] != FORMAT:
-        raise ValueError(f"checkpoint format {manifest['format']} is unsupported; create a new capture")
+        raise ValueError(
+            f"checkpoint format {manifest['format']} is unsupported; create a new capture"
+        )
     if manifest["status"] != status:
         raise ValueError(f"expected a {status} checkpoint bundle")
     return manifest
@@ -57,8 +65,9 @@ def wait_migration(client: QMPClient, timeout: float) -> dict:
     raise QMPError("migration timed out")
 
 
-def launch(bundle: Path, runtime: Path, manifest: dict, args: argparse.Namespace,
-           *, resume: bool) -> None:
+def launch(
+    bundle: Path, runtime: Path, manifest: dict, args: argparse.Namespace, *, resume: bool
+) -> None:
     binary = QEMU_SYSTEMS[manifest["arch"]]
     if qemu_version(binary) != manifest["qemu_version"]:
         raise ValueError("checkpoint requires the QEMU version recorded in checkpoint.json")
@@ -75,8 +84,13 @@ def launch(bundle: Path, runtime: Path, manifest: dict, args: argparse.Namespace
         command.extend(["-incoming", "defer"])
     start = time.monotonic()
     with (runtime / "qemu.log").open("ab") as log:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
     try:
         with QMPClient(runtime / "qmp.sock", 30) as client:
             if resume:
@@ -102,13 +116,22 @@ def start(args: argparse.Namespace) -> None:
         raise ValueError(f"destination already exists: {bundle}")
     machine = read_machine(args.machine)
     if machine.model not in {
-        "kindle-paperwhite-1", "kindle-paperwhite-3", "kindle-basic-2026", "kindle-4",
+        "kindle-paperwhite-1",
+        "kindle-paperwhite-3",
+        "kindle-basic-2026",
+        "kindle-4",
     }:
-        raise ValueError("experimental checkpoints currently support kindle-paperwhite-1, "
-                         "kindle-paperwhite-3, kindle-basic-2026 and kindle-4; "
-                         "other models need device-state support and restore validation")
-    manifest, sources = plan_capture(machine, ssh_port=args.ssh_port, wifi_ssh_port=args.wifi_ssh_port,
-                                     telnet_port=args.telnet_port)
+        raise ValueError(
+            "experimental checkpoints currently support kindle-paperwhite-1, "
+            "kindle-paperwhite-3, kindle-basic-2026 and kindle-4; "
+            "other models need device-state support and restore validation"
+        )
+    manifest, sources = plan_capture(
+        machine,
+        ssh_port=args.ssh_port,
+        wifi_ssh_port=args.wifi_ssh_port,
+        telnet_port=args.telnet_port,
+    )
     runtime = prepare_bundle(bundle, machine.disk, sources, manifest)
     launch(bundle, runtime, manifest, args, resume=False)
     print(f"When the GUI is ready: python3 scripts/eink-checkpoint.py save {bundle}")
@@ -141,7 +164,12 @@ def save(args: argparse.Namespace) -> None:
             client.execute("migrate_cancel")
             # Do not resume while migration might still be writing the stream.
             deadline = time.monotonic() + 10
-            while client.execute("query-migrate").get("status") not in {"cancelled", "failed", "completed", "none"}:
+            while client.execute("query-migrate").get("status") not in {
+                "cancelled",
+                "failed",
+                "completed",
+                "none",
+            }:
                 if time.monotonic() >= deadline:
                     raise QMPError("cancellation timed out; guest left paused")
                 time.sleep(0.05)
@@ -159,8 +187,11 @@ def seal(bundle: Path, runtime: Path, manifest: dict) -> None:
     # Wait for QEMU to release its disk lock, not merely acknowledge quit.
     deadline = time.monotonic() + 10
     while True:
-        result = subprocess.run([str(QEMU_IMG), "info", "--output=json",
-                                 str(runtime / "disk.qcow2")], capture_output=True, text=True)
+        result = subprocess.run(
+            [str(QEMU_IMG), "info", "--output=json", str(runtime / "disk.qcow2")],
+            capture_output=True,
+            text=True,
+        )
         if result.returncode == 0:
             break
         if time.monotonic() >= deadline:
@@ -225,7 +256,9 @@ def main() -> None:
     run.add_argument("--wifi-ssh-port", type=int)
     run.add_argument("--allow-reboot", action="store_true")
     run.set_defaults(handler=resume)
-    repair = commands.add_parser("rekey", help="cold-boot a new checkpoint copy with the current SSH key, then save it")
+    repair = commands.add_parser(
+        "rekey", help="cold-boot a new checkpoint copy with the current SSH key, then save it"
+    )
     repair.add_argument("source", type=checked_path)
     repair.add_argument("bundle", type=checked_path)
     repair.set_defaults(handler=rekey)

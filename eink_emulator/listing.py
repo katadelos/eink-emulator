@@ -51,9 +51,22 @@ def machines(_: argparse.Namespace) -> None:
     for directory in sorted(path for path in MACHINES_ROOT.glob("[!.]*") if path.is_dir()):
         try:
             machine = read_machine(directory.name)
-            state = "ready" if machine.disk.is_file() and (ROOT / machine.base).is_file() else "incomplete"
+            state = (
+                "ready"
+                if machine.disk.is_file() and (ROOT / machine.base).is_file()
+                else "incomplete"
+            )
             allocated = human_size(allocated_size(machine.disk)) if machine.disk.is_file() else "-"
-            rows.append((directory.name, machine.model, machine.firmware_version or "-", state, allocated, machine.created[:10]))
+            rows.append(
+                (
+                    directory.name,
+                    machine.model,
+                    machine.firmware_version or "-",
+                    state,
+                    allocated,
+                    machine.created[:10],
+                )
+            )
         except (OSError, ValueError):
             rows.append((directory.name, "?", "-", "invalid", "-", "-"))
     if rows:
@@ -81,11 +94,15 @@ def print_storage_summary() -> None:
             elif path.name == "disk.qcow2" and path.parent.parent == MACHINES_ROOT:
                 group = "overlays"
             totals[group] += stat.st_blocks * 512
-    print(f"\nMachine overlays: {human_size(totals['overlays'])}; "
-          f"shared bases: {human_size(totals['bases'])}; "
-          f"other machine/image files: {human_size(totals['other'])}.")
-    print(f"Total allocated: {human_size(sum(totals.values()))} "
-          "(shared bases counted once; excludes imported firmware and build files).")
+    print(
+        f"\nMachine overlays: {human_size(totals['overlays'])}; "
+        f"shared bases: {human_size(totals['bases'])}; "
+        f"other machine/image files: {human_size(totals['other'])}."
+    )
+    print(
+        f"Total allocated: {human_size(sum(totals.values()))} "
+        "(shared bases counted once; excludes imported firmware and build files)."
+    )
 
 
 def images(args: argparse.Namespace) -> None:
@@ -95,7 +112,14 @@ def images(args: argparse.Namespace) -> None:
     rows: list[tuple[str, ...]] = []
     for path in paths:
         virtual, backing = image_info(path)
-        rows.append((str(path.relative_to(ROOT)), human_size(virtual), human_size(allocated_size(path)), backing))
+        rows.append(
+            (
+                str(path.relative_to(ROOT)),
+                human_size(virtual),
+                human_size(allocated_size(path)),
+                backing,
+            )
+        )
     if rows:
         print_table(("IMAGE", "VIRTUAL", "ALLOCATED", "BACKING"), rows)
     else:
@@ -122,7 +146,15 @@ def firmware(_: argparse.Namespace) -> None:
         directory = FIRMWARE_ROOT / model
         for item in inventory(definition, directory):
             expected = " | ".join(str(path.relative_to(ROOT)) for path in item.candidates)
-            rows.append((model, item.role, "required" if item.required else "optional", item.status, expected))
+            rows.append(
+                (
+                    model,
+                    item.role,
+                    "required" if item.required else "optional",
+                    item.status,
+                    expected,
+                )
+            )
     print_table(("MODEL", "ARTIFACT", "NEED", "STATUS", "PATH"), rows)
     downloaded = [
         (directory.parent.name, directory.name, status, str(directory.relative_to(ROOT)))
@@ -138,10 +170,16 @@ def versions(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     source = firmware_source(args.model, definition)
     available = source.releases()
-    installed = {path.name: status for path, status in installed_versions(args.model, definition).items()}
+    installed = {
+        path.name: status for path, status in installed_versions(args.model, definition).items()
+    }
     rows = [
-        (release.version, str(release.code), release.uploaded or "-",
-         installed.get(release.version, "-"))
+        (
+            release.version,
+            str(release.code),
+            release.uploaded or "-",
+            installed.get(release.version, "-"),
+        )
         for release in reversed(available)
     ]
     if rows:

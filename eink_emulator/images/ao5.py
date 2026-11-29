@@ -29,7 +29,9 @@ def partitions(rootfs_size: int) -> list[tuple[str, int]]:
     ]
 
 
-def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+def build(
+    image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path
+) -> None:
     board = definition["machine_properties"]["board"]
     original_rootfs = artifacts["rootfs"]
     if board not in ROOTFS_SIZES:
@@ -39,7 +41,9 @@ def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], p
         raise ValueError(f"{board} requires the original {rootfs_size // MIB} MiB rootfs image")
 
     layout = gpt.create_image(
-        image, 8 * 1024**3, partitions=partitions(rootfs_size),
+        image,
+        8 * 1024**3,
+        partitions=partitions(rootfs_size),
         namespace=NAMESPACES[board],
     )
     write_partition(image, layout, "kernel", artifacts["boot_image"])
@@ -48,11 +52,14 @@ def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], p
         rootfs.prepare_ao5(prepared, board=board)
         write_partition(image, layout, "rootfs", prepared)
         waveform = bellatrix_waveform.write_waveform(
-            work / "synthetic-waveform", product=board,
+            work / "synthetic-waveform",
+            product=board,
         )
         waveform_image = work / "waveform.img"
         scribe_waveform_partition.build(
-            waveform_image, waveform, partition_start=layout["wfm"][0],
+            waveform_image,
+            waveform,
+            partition_start=layout["wfm"][0],
             volume_label="EINK WFM   ",
         )
         write_partition(image, layout, "wfm", waveform_image)

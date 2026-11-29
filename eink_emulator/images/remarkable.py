@@ -1,4 +1,5 @@
 """Import reMarkable SWU firmware and assemble its eMMC storage."""
+
 from __future__ import annotations
 
 import gzip
@@ -34,7 +35,7 @@ def dump_file(image: Path, guest: str, target: Path) -> None:
 
 def validate_firmware(artifacts: dict[str, Path]) -> None:
     data = artifacts["bootloader"].read_bytes()
-    if len(data) < 0x2c or struct.unpack_from("<I", data)[0] != 0x402000d1:
+    if len(data) < 0x2C or struct.unpack_from("<I", data)[0] != 0x402000D1:
         raise ValueError("reMarkable requires its vendor U-Boot IVT image")
     with artifacts["rootfs"].open("rb") as stream:
         stream.seek(rootfs.EXT_MAGIC_OFFSET)
@@ -56,7 +57,7 @@ def extract_update(package: Path, prepared: Path, *, model: str = "remarkable1")
             header = source.read(110)
             if len(header) != 110 or header[:6] not in (b"070701", b"070702"):
                 raise ValueError("reMarkable update must be a complete SWU/CPIO archive")
-            fields = [int(header[i:i + 8], 16) for i in range(6, 110, 8)]
+            fields = [int(header[i : i + 8], 16) for i in range(6, 110, 8)]
             size, name_size = fields[6], fields[11]
             if not 1 <= name_size <= 4096:
                 raise ValueError("reMarkable update has an invalid member name")
@@ -100,6 +101,7 @@ def extract_update(package: Path, prepared: Path, *, model: str = "remarkable1")
         shutil.copyfileobj(source, target)
     if generation == 3:
         from . import remarkablepp
+
         installed = {"rootfs": image, "bootloader": prepared / "imx-boot"}
         dump_file(image, "/lib/firmware/hwmon.bin", prepared / "hwmon.bin")
         installed["hwmon"] = prepared / "hwmon.bin"
@@ -120,18 +122,32 @@ def write_bootfs(disk, files: dict[str, bytes], partitions=PARTITIONS) -> None:
     fat_sectors = ((sectors // spc + 2) * 2 + 511) // 512
     boot = bytearray(512)
     boot[:11] = b"\xeb\x3c\x90MSDOS5.0"
-    struct.pack_into("<HBHBHHBHHHII", boot, 11, 512, spc, 1, 2, root_entries,
-                     sectors if sectors < 65536 else 0, 0xf8, fat_sectors,
-                     63, 255, start // 512, sectors if sectors >= 65536 else 0)
+    struct.pack_into(
+        "<HBHBHHBHHHII",
+        boot,
+        11,
+        512,
+        spc,
+        1,
+        2,
+        root_entries,
+        sectors if sectors < 65536 else 0,
+        0xF8,
+        fat_sectors,
+        63,
+        255,
+        start // 512,
+        sectors if sectors >= 65536 else 0,
+    )
     boot[36:39] = b"\x80\0\x29"
-    struct.pack_into("<I", boot, 39, 0x524d3031)
+    struct.pack_into("<I", boot, 39, 0x524D3031)
     boot[43:54] = b"RMBOOT     "
     boot[54:62] = b"FAT16   "
     boot[510:] = b"\x55\xaa"
     disk.seek(start)
     disk.write(boot)
     fat = bytearray(fat_sectors * 512)
-    struct.pack_into("<HH", fat, 0, 0xfff8, 0xffff)
+    struct.pack_into("<HH", fat, 0, 0xFFF8, 0xFFFF)
     cluster_size = spc * 512
     root_start = start + (1 + 2 * fat_sectors) * 512
     data_start = root_start + root_entries * 32
@@ -145,7 +161,7 @@ def write_bootfs(disk, files: dict[str, bytes], partitions=PARTITIONS) -> None:
         if data_start + (next_cluster - 2) * cluster_size > start + size:
             raise ValueError("reMarkable factory files exceed the FAT volume")
         for c in range(first, next_cluster):
-            struct.pack_into("<H", fat, c * 2, c + 1 if c + 1 < next_cluster else 0xffff)
+            struct.pack_into("<H", fat, c * 2, c + 1 if c + 1 < next_cluster else 0xFFFF)
         disk.seek(data_start + (first - 2) * cluster_size)
         disk.write(contents)
         return first
@@ -159,15 +175,15 @@ def write_bootfs(disk, files: dict[str, bytes], partitions=PARTITIONS) -> None:
     def long_entry(name: str, alias: bytes, cluster: int, length: int) -> bytes:
         checksum = 0
         for char in alias:
-            checksum = (((checksum & 1) << 7) + (checksum >> 1) + char) & 0xff
+            checksum = (((checksum & 1) << 7) + (checksum >> 1) + char) & 0xFF
         encoded = (name + "\0").encode("utf-16le")
         count = (len(encoded) + 25) // 26
         encoded = encoded.ljust(count * 26, b"\xff")
         result = bytearray()
         for i in range(count, 0, -1):
-            part = encoded[(i - 1) * 26:i * 26]
+            part = encoded[(i - 1) * 26 : i * 26]
             record = bytearray(32)
-            record[0], record[11], record[13] = i | (0x40 if i == count else 0), 0x0f, checksum
+            record[0], record[11], record[13] = i | (0x40 if i == count else 0), 0x0F, checksum
             record[1:11], record[14:26], record[28:32] = part[:10], part[10:22], part[22:]
             result.extend(record)
         return bytes(result) + entry(alias, cluster, length)
@@ -195,8 +211,9 @@ def write_bootfs(disk, files: dict[str, bytes], partitions=PARTITIONS) -> None:
 
 
 def partition_entry(kind: int, start: int, size: int) -> bytes:
-    return struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", kind,
-                       b"\xfe\xff\xff", start // 512, size // 512)
+    return struct.pack(
+        "<B3sB3sII", 0, b"\xfe\xff\xff", kind, b"\xfe\xff\xff", start // 512, size // 512
+    )
 
 
 def write_partition_table(disk, partitions=PARTITIONS, disk_size=DISK_SIZE) -> None:
@@ -205,9 +222,9 @@ def write_partition_table(disk, partitions=PARTITIONS, disk_size=DISK_SIZE) -> N
     extended_start = partitions[3][1] - MIB
     primary = partitions[:3] if extended else partitions
     for i, (_, start, size, kind) in enumerate(primary):
-        table[446 + i * 16:462 + i * 16] = partition_entry(kind, start, size)
+        table[446 + i * 16 : 462 + i * 16] = partition_entry(kind, start, size)
     if extended:
-        table[494:510] = partition_entry(0x0f, extended_start, disk_size - extended_start)
+        table[494:510] = partition_entry(0x0F, extended_start, disk_size - extended_start)
     table[510:] = b"\x55\xaa"
     disk.seek(0)
     disk.write(table)
@@ -217,8 +234,7 @@ def write_partition_table(disk, partitions=PARTITIONS, disk_size=DISK_SIZE) -> N
         ebr[446:462] = partition_entry(kind, MIB, size)
         if i < 2:
             following = partitions[i + 4][1] - MIB
-            ebr[462:478] = partition_entry(0x0f, following - extended_start,
-                                           disk_size - following)
+            ebr[462:478] = partition_entry(0x0F, following - extended_start, disk_size - following)
         ebr[510:] = b"\x55\xaa"
         disk.seek(ebr_start)
         disk.write(ebr)
@@ -239,24 +255,37 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str = "remarkable1
     rootfs.copy_source(artifacts["rootfs"], prepared, maximum_size=ROOT_SIZE)
     with prepared.open("r+b") as stream:
         stream.truncate(ROOT_SIZE)
-    subprocess.run([str(rootfs.find_debugfs().with_name("resize2fs")), str(prepared)],
-                    check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [str(rootfs.find_debugfs().with_name("resize2fs")), str(prepared)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
     def serial_login(contents: str) -> str:
         command = "ExecStart=-/sbin/agetty -8 -L"
         if contents.count(command) != 1:
             raise ValueError("Unexpected reMarkable serial getty configuration")
         return contents.replace(command, "ExecStart=-/sbin/agetty --autologin root -8 -L")
 
-    rootfs.transform_file(prepared, "/usr/lib/systemd/system/serial-getty@.service",
-                           "0100644", serial_login)
+    rootfs.transform_file(
+        prepared, "/usr/lib/systemd/system/serial-getty@.service", "0100644", serial_login
+    )
     if rm2:
         # Offline boards have no network interface for these socket units.
         # Their device dependencies otherwise delay basic.target for 90 s.
-        rootfs.run_many(prepared, [
-            f"symlink /etc/systemd/system/{unit} /dev/null"
-            for unit in ("dropbear-usb0.socket", "dropbear-usb1.socket",
-                         "dropbear-wlan.socket", "wpa_supplicant.service")
-        ], writable=True)
+        rootfs.run_many(
+            prepared,
+            [
+                f"symlink /etc/systemd/system/{unit} /dev/null"
+                for unit in (
+                    "dropbear-usb0.socket",
+                    "dropbear-usb1.socket",
+                    "dropbear-wlan.socket",
+                    "wpa_supplicant.service",
+                )
+            ],
+            writable=True,
+        )
     factory_files = {}
     if rm2:
         collection = output.with_name("waveforms.tar.gz")
@@ -292,11 +321,21 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str = "remarkable1
             image = output.with_name(f"partition-{number}.img")
             with image.open("wb") as stream:
                 stream.truncate(size)
-            subprocess.run([
-                str(rootfs.find_debugfs().with_name("mke2fs")), "-q", "-t", "ext4",
-                "-F", "-O", "none,has_journal,filetype,extents,sparse_super,large_file,uninit_bg,dir_nlink,extra_isize",
-                "-L", "home" if number == partitions[-1][0] else f"reserved{number}", str(image),
-            ], check=True)
+            subprocess.run(
+                [
+                    str(rootfs.find_debugfs().with_name("mke2fs")),
+                    "-q",
+                    "-t",
+                    "ext4",
+                    "-F",
+                    "-O",
+                    "none,has_journal,filetype,extents,sparse_super,large_file,uninit_bg,dir_nlink,extra_isize",
+                    "-L",
+                    "home" if number == partitions[-1][0] else f"reserved{number}",
+                    str(image),
+                ],
+                check=True,
+            )
             disk.seek(start)
             with image.open("rb") as source:
                 while block := source.read(8 * MIB):

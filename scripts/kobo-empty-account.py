@@ -23,7 +23,9 @@ def add_account(path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("database", type=Path, help="existing KoboReader.sqlite copied from a stopped guest")
+    parser.add_argument(
+        "database", type=Path, help="existing KoboReader.sqlite copied from a stopped guest"
+    )
     args = parser.parse_args()
     try:
         add_account(args.database)

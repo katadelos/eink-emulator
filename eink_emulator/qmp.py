@@ -79,8 +79,7 @@ class QMPClient:
         except json.JSONDecodeError as error:
             raise QMPError(f"invalid QMP response: {line!r}") from error
 
-    def execute(self, command: str,
-                arguments: dict[str, Any] | None = None) -> Any:
+    def execute(self, command: str, arguments: dict[str, Any] | None = None) -> Any:
         if self.stream is None:
             raise QMPError("QMP client is not connected")
         self.request_id += 1
@@ -90,8 +89,7 @@ class QMPClient:
         }
         if arguments is not None:
             request["arguments"] = arguments
-        self.stream.write(json.dumps(request, separators=(",", ":")).encode()
-                          + b"\n")
+        self.stream.write(json.dumps(request, separators=(",", ":")).encode() + b"\n")
 
         deadline = time.monotonic() + self.timeout
         while True:
@@ -106,8 +104,7 @@ class QMPClient:
             raise QMPError(f"malformed QMP response: {response!r}")
 
     def hmp(self, command: str) -> str:
-        return self.execute(
-            "human-monitor-command", {"command-line": command})
+        return self.execute("human-monitor-command", {"command-line": command})
 
 
 def qmp_status(path: Path) -> dict[str, Any] | None:

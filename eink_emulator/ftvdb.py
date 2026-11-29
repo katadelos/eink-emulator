@@ -72,11 +72,21 @@ def releases(package: str) -> list[Release]:
             url = record["url"]
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
-        if not valid_version(version) or not MD5_RE.fullmatch(md5) or not url.startswith("https://"):
+        if (
+            not valid_version(version)
+            or not MD5_RE.fullmatch(md5)
+            or not url.startswith("https://")
+        ):
             continue
-        entry = grouped.setdefault(version, {
-            "code": code, "uploaded": record.get("uploaded", ""), "md5": md5, "urls": [],
-        })
+        entry = grouped.setdefault(
+            version,
+            {
+                "code": code,
+                "uploaded": record.get("uploaded", ""),
+                "md5": md5,
+                "urls": [],
+            },
+        )
         if entry["md5"] != md5:
             # Mirrors of one version share a checksum; a conflict is unsafe to guess at.
             entry["conflict"] = True
@@ -85,7 +95,8 @@ def releases(package: str) -> list[Release]:
 
     result = [
         Release(version, entry["code"], entry["uploaded"], entry["md5"], tuple(entry["urls"]))
-        for version, entry in grouped.items() if not entry.get("conflict")
+        for version, entry in grouped.items()
+        if not entry.get("conflict")
     ]
     return sorted(result, key=lambda release: (release.code, release.version))
 
@@ -193,7 +204,9 @@ def download(url: str, output: Path) -> None:
                         print(
                             f"\r  {received * 100 // total:3d}% "
                             f"({received / 2**20:.0f}/{total / 2**20:.0f} MiB)",
-                            end="", file=sys.stderr, flush=True,
+                            end="",
+                            file=sys.stderr,
+                            flush=True,
                         )
         except OSError:
             if not stalled.is_set():

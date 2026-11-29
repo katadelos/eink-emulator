@@ -79,11 +79,15 @@ def copy_source(source: Path, output: Path, *, maximum_size: int | None = None) 
 
 
 def replace_file(image: Path, source: Path, destination: str, mode: str) -> None:
-    run_many(image, [
-        f"rm {destination}",
-        f"write {source} {destination}",
-        f"set_inode_field {destination} mode {mode}",
-    ], writable=True)
+    run_many(
+        image,
+        [
+            f"rm {destination}",
+            f"write {source} {destination}",
+            f"set_inode_field {destination} mode {mode}",
+        ],
+        writable=True,
+    )
 
 
 def file_exists(image: Path, path: str) -> bool:
@@ -168,10 +172,8 @@ def bellatrix_patch_dump_stack(contents: str) -> str:
     if not contents.startswith(shebang):
         raise SystemExit("unexpected /usr/bin/dump-stack interpreter")
     replacement = (
-        shebang
-        + f"# {BELLATRIX_STACK_DUMP_MARKER}; guest gdb can monopolize an "
-        "emulated CPU for minutes.\n"
-        + "exit 0\n"
+        shebang + f"# {BELLATRIX_STACK_DUMP_MARKER}; guest gdb can monopolize an "
+        "emulated CPU for minutes.\n" + "exit 0\n"
     )
     return replacement + contents[len(shebang) :]
 
@@ -181,13 +183,18 @@ def bellatrix_patch_userstore_mount(contents: str) -> str:
         return contents
     # Older releases (e.g. PW6 5.18.6) mount directly on ${MNTUS_MP}.
     matches = [
-        target for target in ("${userstore_mount_point}", "${MNTUS_MP}")
+        target
+        for target in ("${userstore_mount_point}", "${MNTUS_MP}")
         if f"mount -t ext4 ${{MNTUS_LOOP_DEV}} {target} " in contents
     ]
     old = (
-        f"        mount -t ext4 ${{MNTUS_LOOP_DEV}} {matches[0]} "
-        "-o defaults,errors=remount-ro\n"
-    ) if len(matches) == 1 else None
+        (
+            f"        mount -t ext4 ${{MNTUS_LOOP_DEV}} {matches[0]} "
+            "-o defaults,errors=remount-ro\n"
+        )
+        if len(matches) == 1
+        else None
+    )
     if old is None or contents.count(old) != 1:
         raise SystemExit("stock userstore ext4 mount command was not found exactly once")
     new = (
@@ -247,7 +254,8 @@ def bellatrix_patch_factory_fresh(contents: str) -> str:
     if not 1 <= contents.count(old) <= 3:
         raise SystemExit("stock Bellatrix factory_fresh copies were not found")
     contents = contents.replace(
-        old, "[ ! -d /opt/amazon/factory_fresh ] || " + old,
+        old,
+        "[ ! -d /opt/amazon/factory_fresh ] || " + old,
     )
     return f"# {BELLATRIX_FACTORY_FRESH_MARKER}.\n" + contents
 
@@ -258,12 +266,7 @@ def bellatrix_patch_java_verification(contents: str) -> str:
     old = 'else\n  VERIFY="-Xverify:remote"\nfi\n'
     if contents.count(old) != 1:
         raise SystemExit("stock framework Java verification setting was not found exactly once")
-    new = (
-        "else\n"
-        f"  # {BELLATRIX_JAVA_MARKER}.\n"
-        '  VERIFY="-Xverify:none"\n'
-        "fi\n"
-    )
+    new = "else\n" f"  # {BELLATRIX_JAVA_MARKER}.\n" '  VERIFY="-Xverify:none"\n' "fi\n"
     return contents.replace(old, new, 1)
 
 
@@ -282,7 +285,7 @@ def bellatrix_patch_filesystems_setup(contents: str) -> str:
         raise SystemExit("stock Bellatrix hibernate blast block was not found exactly once")
     new = (
         "  if [[ -e $FIRST_BOOT_AFTER_UPDATE_FILE ]]; then\n"
-        f"    f_log I filesystems_setup \"{BELLATRIX_HIBERNATE_MARKER}\"\n"
+        f'    f_log I filesystems_setup "{BELLATRIX_HIBERNATE_MARKER}"\n'
         "  fi\n"
     )
     return contents.replace(old, new, 1)
@@ -304,25 +307,30 @@ def bellatrix_patch_loopback_mounts(contents: str) -> str:
     return contents.replace(old, new, 1)
 
 
-def install_overrides(
-    image: Path, group: str, replacements: dict[str, tuple[str, str]]
-) -> None:
+def install_overrides(image: Path, group: str, replacements: dict[str, tuple[str, str]]) -> None:
     commands: list[str] = []
     for destination, (name, mode) in replacements.items():
-        commands.extend([
-            f"rm {destination}",
-            f"write {OVERRIDES / group / name} {destination}",
-            f"set_inode_field {destination} mode {mode}",
-        ])
+        commands.extend(
+            [
+                f"rm {destination}",
+                f"write {OVERRIDES / group / name} {destination}",
+                f"set_inode_field {destination} mode {mode}",
+            ]
+        )
     run_many(image, commands, writable=True)
 
 
 def install_jobs(image: Path, group: str, *jobs: str, disabled: tuple[str, ...] = ()) -> None:
     files = {name: name for name in jobs}
     files.update(dict.fromkeys(disabled, "qemu-disabled-service"))
-    install_overrides(image, group, {
-        f"/etc/upstart/{name}.conf": (f"{source}.conf", "0100644") for name, source in files.items()
-    })
+    install_overrides(
+        image,
+        group,
+        {
+            f"/etc/upstart/{name}.conf": (f"{source}.conf", "0100644")
+            for name, source in files.items()
+        },
+    )
 
 
 def remove_usb_storage(contents: str) -> str:
@@ -344,10 +352,14 @@ def remove_legacy_usb_storage(contents: str) -> str:
 
 
 def prepare_network_routes(image: Path) -> None:
-    install_overrides(image=image, group="network", replacements={
-        "/usr/sbin/qemu-network-routes": ("qemu-network-routes", "0100755"),
-        "/usr/sbin/qemu-network-events": ("qemu-network-events", "0100755"),
-    })
+    install_overrides(
+        image=image,
+        group="network",
+        replacements={
+            "/usr/sbin/qemu-network-routes": ("qemu-network-routes", "0100755"),
+            "/usr/sbin/qemu-network-events": ("qemu-network-events", "0100755"),
+        },
+    )
 
     def dhcp_complete(contents: str) -> str:
         marker = "/usr/sbin/qemu-network-routes\n"
@@ -361,41 +373,68 @@ def prepare_network_routes(image: Path) -> None:
 
 
 def prepare_usb_network(
-    image: Path, *, mass_storage: bool = True, early_gadget: bool = False,
+    image: Path,
+    *,
+    mass_storage: bool = True,
+    early_gadget: bool = False,
 ) -> None:
     if early_gadget:
         # Whitney/Celeste load the gadget in modules.conf before userstore.
-        transform_file(image, "/etc/upstart/modules.conf", "0100644", lambda text:
-                       re.sub(r"f_modprobe g_file_storage[^\n]*",
-                              "f_modprobe g_ether host_addr=ee:49:00:00:00:00 "
-                              "dev_addr=ee:19:00:00:00:00", text)
-                       .replace("loaded_g_file_storage", "loaded_g_ether"))
-        transform_file(image, "/etc/upstart/battery.conf", "0100644", lambda text:
-                       text.replace("loaded_g_file_storage", "loaded_g_ether"))
+        transform_file(
+            image,
+            "/etc/upstart/modules.conf",
+            "0100644",
+            lambda text: re.sub(
+                r"f_modprobe g_file_storage[^\n]*",
+                "f_modprobe g_ether host_addr=ee:49:00:00:00:00 " "dev_addr=ee:19:00:00:00:00",
+                text,
+            ).replace("loaded_g_file_storage", "loaded_g_ether"),
+        )
+        transform_file(
+            image,
+            "/etc/upstart/battery.conf",
+            "0100644",
+            lambda text: text.replace("loaded_g_file_storage", "loaded_g_ether"),
+        )
     elif mass_storage:
-        transform_file(image, "/etc/upstart/filesystems_userstore.conf", "0100644",
-                       remove_usb_storage)
+        transform_file(
+            image, "/etc/upstart/filesystems_userstore.conf", "0100644", remove_usb_storage
+        )
     prepare_network_routes(image)
-    install_overrides(image=image, group="network", replacements={
-        "/usr/sbin/qemu-usb-network": ("qemu-usb-network", "0100755"),
-        "/etc/upstart/qemu-usb-network.conf": ("qemu-usb-network.conf", "0100644"),
-        "/etc/upstart/qemu-network-events.conf": ("qemu-network-events.conf", "0100644"),
-        "/usr/sbin/qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
-        "/etc/upstart/qemu-wifi-setup.conf": ("qemu-wifi-setup.conf", "0100644"),
-        **{f"/etc/upstart/{name}.conf": ("disabled.conf", "0100644")
-           for name in ("mtp", "usbnetd", "usbnet-autostart")},
-    })
+    install_overrides(
+        image=image,
+        group="network",
+        replacements={
+            "/usr/sbin/qemu-usb-network": ("qemu-usb-network", "0100755"),
+            "/etc/upstart/qemu-usb-network.conf": ("qemu-usb-network.conf", "0100644"),
+            "/etc/upstart/qemu-network-events.conf": ("qemu-network-events.conf", "0100644"),
+            "/usr/sbin/qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
+            "/etc/upstart/qemu-wifi-setup.conf": ("qemu-wifi-setup.conf", "0100644"),
+            **{
+                f"/etc/upstart/{name}.conf": ("disabled.conf", "0100644")
+                for name in ("mtp", "usbnetd", "usbnet-autostart")
+            },
+        },
+    )
     install_jobs(image, "kindle", "qemu-sdk-activate")
     prepare_ssh(image, early_kindle=early_gadget)
 
 
 def prepare_ssh(image: Path, *, early_kindle: bool = False, sysv: bool = False) -> None:
     """Install Dropbear for the guest userspace ABI and supervise it at boot."""
-    loader = subprocess.run([
-        str(find_debugfs()), "-R", "stat /lib/ld-linux-armhf.so.3", str(image),
-    ], check=True, capture_output=True, text=True)
-    platform = "kindlehf" if "Inode:" in loader.stdout else (
-        "kindle5" if early_kindle else "kindlepw2"
+    loader = subprocess.run(
+        [
+            str(find_debugfs()),
+            "-R",
+            "stat /lib/ld-linux-armhf.so.3",
+            str(image),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    platform = (
+        "kindlehf" if "Inode:" in loader.stdout else ("kindle5" if early_kindle else "kindlepw2")
     )
     binaries = ADDITIONS / "dropbear" / platform
     files = {
@@ -408,18 +447,24 @@ def prepare_ssh(image: Path, *, early_kindle: bool = False, sysv: bool = False) 
     }
     if not sysv:
         files["/etc/upstart/sshd.conf"] = (ADDITIONS / "ssh/sshd.conf", "0100644")
-    commands = ["mkdir /etc/eink-ssh", "set_inode_field /etc/eink-ssh mode 040700",
-                "set_inode_field /etc/eink-ssh uid 0", "set_inode_field /etc/eink-ssh gid 0"]
+    commands = [
+        "mkdir /etc/eink-ssh",
+        "set_inode_field /etc/eink-ssh mode 040700",
+        "set_inode_field /etc/eink-ssh uid 0",
+        "set_inode_field /etc/eink-ssh gid 0",
+    ]
     for destination, (source, mode) in files.items():
         if not source.is_file():
             raise SystemExit(f"missing Kindle guest addition: {source}")
-        commands.extend([
-            f"rm {destination}",
-            f'write "{source}" {destination}',
-            f"set_inode_field {destination} mode {mode}",
-            f"set_inode_field {destination} uid 0",
-            f"set_inode_field {destination} gid 0",
-        ])
+        commands.extend(
+            [
+                f"rm {destination}",
+                f'write "{source}" {destination}',
+                f"set_inode_field {destination} mode {mode}",
+                f"set_inode_field {destination} uid 0",
+                f"set_inode_field {destination} gid 0",
+            ]
+        )
     run_many(image, commands, writable=True)
 
     def allow_ssh(contents: str) -> str:
@@ -437,9 +482,14 @@ def prepare_ssh(image: Path, *, early_kindle: bool = False, sysv: bool = False) 
 
     transform_file(image, "/etc/sysconfig/iptables", "0100644", allow_ssh)
     if sysv:
-        transform_file(image, "/etc/inittab", "0100644", lambda text:
-                       text + "\nsshd:2345:respawn:/usr/sbin/qemu-sshd\n")
+        transform_file(
+            image,
+            "/etc/inittab",
+            "0100644",
+            lambda text: text + "\nsshd:2345:respawn:/usr/sbin/qemu-sshd\n",
+        )
     else:
+
         def protect_root_helpers(contents: str) -> str:
             # The stock framework grants javausers group access recursively.
             # Protect the SSH identity and the optional setuid root helpers.
@@ -449,25 +499,34 @@ def prepare_ssh(image: Path, *, early_kindle: bool = False, sysv: bool = False) 
                 r"-o -path /var/local/su \) -prune -o "
             )
             terminator = r"\;" if early_kindle else "+"
-            contents = contents.replace(
-                "chgrp -R javausers $dir",
-                exclude + "! -type l -exec chgrp javausers '{}' " + terminator,
-            ).replace(
-                "chmod -R g=u $dir",
-                exclude + "! -type l -exec chmod g=u '{}' " + terminator,
-            ).replace(
-                "find $dir -type d",
-                exclude + "-type d",
-            ).replace(
-                "chgrp -R javausers /var/local/",
-                exclude.replace("$dir", "/var/local")
-                + "! -type l -exec chgrp javausers '{}' " + terminator,
+            contents = (
+                contents.replace(
+                    "chgrp -R javausers $dir",
+                    exclude + "! -type l -exec chgrp javausers '{}' " + terminator,
+                )
+                .replace(
+                    "chmod -R g=u $dir",
+                    exclude + "! -type l -exec chmod g=u '{}' " + terminator,
+                )
+                .replace(
+                    "find $dir -type d",
+                    exclude + "-type d",
+                )
+                .replace(
+                    "chgrp -R javausers /var/local/",
+                    exclude.replace("$dir", "/var/local")
+                    + "! -type l -exec chgrp javausers '{}' "
+                    + terminator,
+                )
             )
             return contents
 
         for job in ("framework", "filesystems_var_local"):
             transform_file(
-                image, f"/etc/upstart/{job}.conf", "0100644", protect_root_helpers,
+                image,
+                f"/etc/upstart/{job}.conf",
+                "0100644",
+                protect_root_helpers,
             )
 
 
@@ -478,29 +537,49 @@ def prepare_offline_setup(image: Path, *, sysv: bool = False) -> None:
     if sysv:
         replacements["/etc/rc5.d/S91qemu-offline-setup"] = ("S91qemu-offline-setup", "0100755")
     else:
-        replacements["/etc/upstart/qemu-offline-setup.conf"] = ("qemu-offline-setup.conf", "0100644")
+        replacements["/etc/upstart/qemu-offline-setup.conf"] = (
+            "qemu-offline-setup.conf",
+            "0100644",
+        )
     install_overrides(image=image, group="kindle", replacements=replacements)
 
 
 def prepare_tequila(image: Path) -> None:
     prepare_offline_setup(image, sysv=True)
     transform_file(image, "/etc/shadow", "0100600", blank_root_password)
-    transform_file(image, "/etc/modules.yoshi", "0100644", lambda text:
-                   re.sub(r"(?m)^g_file_storage[^\n]*$",
-                          "g_ether host_addr=ee:49:00:00:00:00 "
-                          "dev_addr=ee:19:00:00:00:00", text))
+    transform_file(
+        image,
+        "/etc/modules.yoshi",
+        "0100644",
+        lambda text: re.sub(
+            r"(?m)^g_file_storage[^\n]*$",
+            "g_ether host_addr=ee:49:00:00:00:00 " "dev_addr=ee:19:00:00:00:00",
+            text,
+        ),
+    )
     # Tequila uses SysV init; reserve its network gadget before usbnetd starts.
     prepare_network_routes(image)
-    install_overrides(image=image, group="network", replacements={
-        "/etc/rc5.d/S82qemu-usb-network": ("qemu-usb-network", "0100755"),
-        "/etc/rc5.d/S91qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
-    })
+    install_overrides(
+        image=image,
+        group="network",
+        replacements={
+            "/etc/rc5.d/S82qemu-usb-network": ("qemu-usb-network", "0100755"),
+            "/etc/rc5.d/S91qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
+        },
+    )
     # SysV switches runlevels after rcS; let init supervise the event listener
     # after startup, as Upstart does on the later Kindles.
-    transform_file(image, "/etc/inittab", "0100644", lambda text:
-                   text + "\nqnet:2345:respawn:/usr/sbin/qemu-network-events\n")
-    run_many(image, ["rm /etc/rc5.d/S81usbnetd", "rm /etc/rc5.d/S82usbnet",
-                      "rm /etc/rc5.d/S62usbnet-preinit"], writable=True)
+    transform_file(
+        image,
+        "/etc/inittab",
+        "0100644",
+        lambda text: text + "\nqnet:2345:respawn:/usr/sbin/qemu-network-events\n",
+    )
+    run_many(
+        image,
+        ["rm /etc/rc5.d/S81usbnetd", "rm /etc/rc5.d/S82usbnet", "rm /etc/rc5.d/S62usbnet-preinit"],
+        writable=True,
+    )
     prepare_ssh(image, early_kindle=True, sysv=True)
 
 
@@ -515,7 +594,9 @@ def prepare_wario_heisenberg(image: Path, *, group: str) -> None:
 
 def prepare_jaeger_stinger(image: Path) -> None:
     prepare_offline_setup(image)
-    install_jobs(image, "oasis", "console", "prevent-screensaver", "qemu-wake-gui", "qemu-disable-kpp-boot")
+    install_jobs(
+        image, "oasis", "console", "prevent-screensaver", "qemu-wake-gui", "qemu-disable-kpp-boot"
+    )
     install_jobs(image, "rex", "qemu-seed-locale")
     install_jobs(image, "bellatrix", "qemu-skip-oobe")
     transform_file(image, "/etc/shadow", "0100600", blank_root_password)
@@ -524,8 +605,16 @@ def prepare_jaeger_stinger(image: Path) -> None:
 
 def prepare_oasis(image: Path) -> None:
     prepare_offline_setup(image)
-    install_jobs(image, "oasis", "perfd", "console", "prevent-screensaver", "qemu-wake-gui",
-                 "qemu-disable-kpp-boot", disabled=("testd",))
+    install_jobs(
+        image,
+        "oasis",
+        "perfd",
+        "console",
+        "prevent-screensaver",
+        "qemu-wake-gui",
+        "qemu-disable-kpp-boot",
+        disabled=("testd",),
+    )
     transform_file(image, "/etc/shadow", "0100600", blank_root_password)
     prepare_usb_network(image)
 
@@ -558,32 +647,52 @@ def prepare_rex(image: Path) -> None:
 
 def prepare_bellatrix(image: Path, *, board: str, vfat_userstore: bool) -> None:
     transform_file(image, "/etc/upstart/framework.conf", "0100644", bellatrix_patch_framework)
-    transform_file(image, "/etc/upstart/framework_setup.conf", "0100644", bellatrix_patch_framework_setup)
+    transform_file(
+        image, "/etc/upstart/framework_setup.conf", "0100644", bellatrix_patch_framework_setup
+    )
     if board == "sangria":
-        transform_file(image, "/etc/upstart/system_cramfs_loopbacks.conf", "0100644", bellatrix_patch_loopback_mounts)
+        transform_file(
+            image,
+            "/etc/upstart/system_cramfs_loopbacks.conf",
+            "0100644",
+            bellatrix_patch_loopback_mounts,
+        )
     # Firmware 5.20.1 still calls dump-stack but no longer ships it.
     if board == "sangria-color" and file_exists(image, "/usr/bin/dump-stack"):
         transform_file(image, "/usr/bin/dump-stack", "0100755", bellatrix_patch_dump_stack)
     if not vfat_userstore:
-        transform_file(image, "/usr/sbin/mntus_functions_ext4", "0100755", bellatrix_patch_userstore_mount)
-        transform_file(image, "/etc/upstart/filesystems_userstore.conf", "0100644", remove_legacy_usb_storage)
+        transform_file(
+            image, "/usr/sbin/mntus_functions_ext4", "0100755", bellatrix_patch_userstore_mount
+        )
+        transform_file(
+            image, "/etc/upstart/filesystems_userstore.conf", "0100644", remove_legacy_usb_storage
+        )
 
     # Older firmware mounts var-local in the Upstart job itself.
     varlocal = ("/etc/upstart/varlocal_functions", "0100755")
     inline = not file_exists(image, varlocal[0])
     if inline:
         varlocal = ("/etc/upstart/filesystems_var_local.conf", "0100644")
-    mount = bellatrix_patch_ext3_varlocal_mount if vfat_userstore else bellatrix_patch_varlocal_mount
+    mount = (
+        bellatrix_patch_ext3_varlocal_mount if vfat_userstore else bellatrix_patch_varlocal_mount
+    )
     transform_file(image, *varlocal, mount)
     if inline and not file_exists(image, "/opt/amazon/factory_fresh"):
         transform_file(image, *varlocal, bellatrix_patch_factory_fresh)
 
     transform_file(image, "/etc/upstart/framework", "0100755", bellatrix_patch_java_verification)
-    transform_file(image, "/etc/upstart/filesystems_setup.conf", "0100644", bellatrix_patch_filesystems_setup)
+    transform_file(
+        image, "/etc/upstart/filesystems_setup.conf", "0100644", bellatrix_patch_filesystems_setup
+    )
     transform_file(image, "/etc/shadow", "0100600", blank_root_password)
     install_jobs(
-        image, "bellatrix", "prevent-screensaver", "qemu-skip-oobe",
-        "tzd", "registrationd", disabled=("minerva_service", "minervad"),
+        image,
+        "bellatrix",
+        "prevent-screensaver",
+        "qemu-skip-oobe",
+        "tzd",
+        "registrationd",
+        disabled=("minerva_service", "minervad"),
     )
     prepare_usb_network(image, mass_storage=vfat_userstore)
 
@@ -593,7 +702,9 @@ def prepare_ao5(image: Path, *, board: str) -> None:
     prepare_offline_setup(image)
     transform_file(image, "/etc/shadow", "0100600", blank_root_password)
     if board != "prosecco":
-        transform_file(image, "/etc/upstart/framework_setup.conf", "0100644", extend_framework_timeout)
+        transform_file(
+            image, "/etc/upstart/framework_setup.conf", "0100644", extend_framework_timeout
+        )
         install_jobs(image, "bellatrix", "prevent-screensaver")
     install_jobs(image, "oasis", "console")
     prepare_usb_network(image, mass_storage=False)
@@ -610,8 +721,7 @@ def bellatrix3_patch_framework(contents: str) -> str:
     if contents[start:end].count("'{}' \\;") != 5:
         raise SystemExit("expected five stock Bellatrix3 find -exec actions")
     replacement = (
-        f"  # {BELLATRIX3_FRAMEWORK_MARKER}.\n"
-        "  /usr/sbin/qemu-runtime-permissions framework\n"
+        f"  # {BELLATRIX3_FRAMEWORK_MARKER}.\n" "  /usr/sbin/qemu-runtime-permissions framework\n"
     )
     return contents[:start] + replacement + contents[end:]
 
@@ -621,7 +731,9 @@ def bellatrix3_patch_system_permissions(contents: str) -> str:
     if contents.count(marker) != 1:
         raise SystemExit("stock Bellatrix3 tmpfs readiness boundary was not found")
     return contents.replace(
-        marker, "  /usr/sbin/qemu-runtime-permissions runtime\n" + marker, 1,
+        marker,
+        "  /usr/sbin/qemu-runtime-permissions runtime\n" + marker,
+        1,
     )
 
 
@@ -646,7 +758,10 @@ def bellatrix3_patch_varlocal_permissions(contents: str) -> str:
 
 
 def prepare_bellatrix3(
-    image: Path, *, board: str, waveform: Path,
+    image: Path,
+    *,
+    board: str,
+    waveform: Path,
 ) -> None:
     """Install the Scribe development boot jobs in a generated rootfs copy.
 
@@ -666,22 +781,33 @@ def prepare_bellatrix3(
         device_type.write(product_type)
         device_type.flush()
         replace_file(
-            image, Path(device_type.name), "/etc/qemu-device-type", "0100644",
+            image,
+            Path(device_type.name),
+            "/etc/qemu-device-type",
+            "0100644",
         )
     transform_file(
-        image, "/etc/upstart/framework.conf", "0100644",
+        image,
+        "/etc/upstart/framework.conf",
+        "0100644",
         bellatrix3_patch_framework,
     )
     transform_file(
-        image, "/etc/upstart/system.conf", "0100644",
+        image,
+        "/etc/upstart/system.conf",
+        "0100644",
         bellatrix3_patch_system_permissions,
     )
     transform_file(
-        image, "/etc/upstart/filesystems_var_local.conf", "0100644",
+        image,
+        "/etc/upstart/filesystems_var_local.conf",
+        "0100644",
         bellatrix3_patch_varlocal_permissions,
     )
     transform_file(
-        image, "/etc/upstart/framework_setup.conf", "0100644",
+        image,
+        "/etc/upstart/framework_setup.conf",
+        "0100644",
         extend_framework_timeout,
     )
 
@@ -692,26 +818,41 @@ def prepare_bellatrix3(
         return contents.replace(old, "\nrespawn\nnormal exit 0\n", 1)
 
     transform_file(
-        image, "/etc/upstart/sysctl.conf", "0100644",
+        image,
+        "/etc/upstart/sysctl.conf",
+        "0100644",
         stop_successful_sysctl,
     )
-    install_overrides(image=image, group="bellatrix3", replacements={
-        "/usr/sbin/qemu-runtime-permissions": (
-            "qemu-runtime-permissions", "0100755",
-        ),
-        "/etc/upstart/console.conf": ("console.conf", "0100644"),
-        "/etc/upstart/display": ("display", "0100755"),
-        "/etc/upstart/qemu-development-state.conf": (
-            "qemu-development-state.conf", "0100644",
-        ),
-        "/etc/upstart/qemu-review-awake.conf": (
-            "qemu-review-awake.conf", "0100644",
-        ),
-    })
-    install_jobs(image, "bellatrix", "tzd", "registrationd", disabled=("minerva_service", "minervad"))
-    run_many(image, [
-        "mkdir /data/init_bin",
-        "set_inode_field /data/init_bin mode 040755",
-    ], writable=True)
+    install_overrides(
+        image=image,
+        group="bellatrix3",
+        replacements={
+            "/usr/sbin/qemu-runtime-permissions": (
+                "qemu-runtime-permissions",
+                "0100755",
+            ),
+            "/etc/upstart/console.conf": ("console.conf", "0100644"),
+            "/etc/upstart/display": ("display", "0100755"),
+            "/etc/upstart/qemu-development-state.conf": (
+                "qemu-development-state.conf",
+                "0100644",
+            ),
+            "/etc/upstart/qemu-review-awake.conf": (
+                "qemu-review-awake.conf",
+                "0100644",
+            ),
+        },
+    )
+    install_jobs(
+        image, "bellatrix", "tzd", "registrationd", disabled=("minerva_service", "minervad")
+    )
+    run_many(
+        image,
+        [
+            "mkdir /data/init_bin",
+            "set_inode_field /data/init_bin mode 040755",
+        ],
+        writable=True,
+    )
     replace_file(image, waveform, "/data/init_bin/wf_lut.gz", "0100644")
     prepare_usb_network(image, mass_storage=False)

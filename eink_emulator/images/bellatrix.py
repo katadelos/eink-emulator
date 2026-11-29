@@ -36,9 +36,7 @@ PARTITIONS = [
 ]
 
 
-def initialize_factory_data(
-    image_path: Path, layout: dict[str, tuple[int, int]]
-) -> None:
+def initialize_factory_data(image_path: Path, layout: dict[str, tuple[int, int]]) -> None:
     start, _ = layout["reserved0"]
     offset = start * SECTOR_SIZE
     with image_path.open("r+b") as image:
@@ -52,10 +50,18 @@ def initialize_factory_data(
 def initialize_miscdata(image: Path, layout: dict[str, tuple[int, int]]) -> None:
     """Write the raw cold-boot configuration consumed by MediaTek U-Boot."""
     keys = (
-        "type", "force_splash", "splash_middle", "splash_reverse",
-        "working_buffer_addr", "waveform_addr", "waveform_offset",
-        "waveform_size", "splash_offset", "splash_size",
-        "working_buffer_offset", "working_buffer_size",
+        "type",
+        "force_splash",
+        "splash_middle",
+        "splash_reverse",
+        "working_buffer_addr",
+        "waveform_addr",
+        "waveform_offset",
+        "waveform_size",
+        "splash_offset",
+        "splash_size",
+        "working_buffer_offset",
+        "working_buffer_size",
     )
     config = "".join(f"{key}=0\n" for key in keys).encode()
     with image.open("r+b") as stream:
@@ -64,7 +70,9 @@ def initialize_miscdata(image: Path, layout: dict[str, tuple[int, int]]) -> None
 
 
 def create_ext4_userstore(
-    image_path: Path, layout: dict[str, tuple[int, int]], *,
+    image_path: Path,
+    layout: dict[str, tuple[int, int]],
+    *,
     eager_inode_init: bool = False,
 ) -> None:
     start, sectors = layout["userstore"]
@@ -141,22 +149,16 @@ def fat32_geometry(partition_start: int, filesystem_sectors: int) -> tuple[int, 
             clusters = (
                 filesystem_sectors - reserved - fat_count * sectors_per_fat
             ) // sectors_per_cluster
-        if (
-            filesystem_start + reserved + fat_count * sectors_per_fat
-        ) % alignment == 0:
+        if (filesystem_start + reserved + fat_count * sectors_per_fat) % alignment == 0:
             return reserved, sectors_per_fat, clusters
     raise SystemExit("could not align the Cava FAT32 userstore")
 
 
-def create_vfat_userstore(
-    image_path: Path, layout: dict[str, tuple[int, int]]
-) -> None:
+def create_vfat_userstore(image_path: Path, layout: dict[str, tuple[int, int]]) -> None:
     start, sectors = layout["userstore"]
     inner_start = USERSTORE_FS_OFFSET // SECTOR_SIZE
     filesystem_sectors = sectors - inner_start
-    reserved, sectors_per_fat, clusters = fat32_geometry(
-        start, filesystem_sectors
-    )
+    reserved, sectors_per_fat, clusters = fat32_geometry(start, filesystem_sectors)
     sectors_per_cluster = 16
     fat_count = 2
 
@@ -207,16 +209,17 @@ def create_vfat_userstore(
     with image_path.open("r+b") as image:
         image.seek(partition_offset)
         image.write(inner_mbr)
-        write_fat32_headers(image, filesystem_offset, boot, free_clusters=clusters - 1, next_cluster=3)
+        write_fat32_headers(
+            image, filesystem_offset, boot, free_clusters=clusters - 1, next_cluster=3
+        )
         for index in range(fat_count):
-            image.seek(
-                filesystem_offset
-                + (reserved + index * sectors_per_fat) * SECTOR_SIZE
-            )
+            image.seek(filesystem_offset + (reserved + index * sectors_per_fat) * SECTOR_SIZE)
             image.write(fat)
 
 
-def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path) -> None:
+def build(
+    image: Path, artifacts: dict[str, Path], definition: dict[str, Any], prepared: Path
+) -> None:
     board = definition["machine_properties"]["board"]
     if board not in {"cava", "malbec", "rossini", "sangria", "sangria-color"}:
         raise ValueError(f"unsupported Bellatrix board: {board}")
@@ -226,14 +229,18 @@ def build(image: Path, artifacts: dict[str, Path], definition: dict[str, Any], p
     write_partition(image, layout, "kernel", artifacts["boot_image"])
     write_partition(image, layout, "rootfs", prepared)
     waveform = bellatrix_waveform.write_waveform(
-        image.parent / "synthetic-waveform", product=board,
+        image.parent / "synthetic-waveform",
+        product=board,
     )
     with tempfile.TemporaryDirectory(
-        prefix=".bellatrix-waveform-", dir=image.parent,
+        prefix=".bellatrix-waveform-",
+        dir=image.parent,
     ) as temporary:
         partition = Path(temporary) / "waveform.img"
         scribe_waveform_partition.build(
-            partition, waveform, partition_start=layout["wfm"][0],
+            partition,
+            waveform,
+            partition_start=layout["wfm"][0],
             volume_label="EINK WFM   ",
         )
         write_partition(image, layout, "wfm", partition)

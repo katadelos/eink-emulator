@@ -23,8 +23,11 @@ HEADER_SIZE = 1024
 def unpack_container(package: Path, work: Path) -> Path:
     if zipfile.is_zipfile(package):
         with zipfile.ZipFile(package) as archive:
-            members = [entry for entry in archive.infolist() if not entry.is_dir()
-                       and Path(entry.filename).name.upper() == "SWUPDATE.BIN"]
+            members = [
+                entry
+                for entry in archive.infolist()
+                if not entry.is_dir() and Path(entry.filename).name.upper() == "SWUPDATE.BIN"
+            ]
             if len(members) != 1:
                 raise ValueError("PocketBook update ZIP must contain one SWUPDATE.BIN")
             package = work / "SWUPDATE.BIN"
@@ -49,8 +52,11 @@ def read_sections(source: BinaryIO, length: int, model: str, board_id: bytes) ->
     header = source.read(HEADER_SIZE)
     if len(header) != HEADER_SIZE or header[:16] != b"PocketBookUpdate":
         raise ValueError("PocketBook update has an invalid header")
-    if (header[16:36].split(b"\0", 1)[0] != board_id or
-            model == "pocketbook-512" and header[36:48].split(b"\0", 1)[0] != b"D512.15.7"):
+    if (
+        header[16:36].split(b"\0", 1)[0] != board_id
+        or model == "pocketbook-512"
+        and header[36:48].split(b"\0", 1)[0] != b"D512.15.7"
+    ):
         raise ValueError(f"PocketBook update is not for {model}")
     sections = []
     for tag, _, relative, size in struct.iter_unpack("<4I", header[0x100:]):
@@ -99,17 +105,26 @@ def extract_update(package: Path, prepared: Path, *, model: str) -> dict[str, Pa
             source.seek(section.offset)
             if family is pocketbook and section.tag == ord("@") and stage in board.logo_sources:
                 try:
-                    installed.update(pocketbook.extract_logos(
-                        source.read(section.size), prepared, board.logo_sources[stage], board,
-                    ))
+                    installed.update(
+                        pocketbook.extract_logos(
+                            source.read(section.size),
+                            prepared,
+                            board.logo_sources[stage],
+                            board,
+                        )
+                    )
                 except (tarfile.TarError, KeyError) as error:
-                    raise ValueError(f"{model}: invalid logo archive in update stage {stage}: {error}") from error
+                    raise ValueError(
+                        f"{model}: invalid logo archive in update stage {stage}: {error}"
+                    ) from error
             if section.tag not in family.IMPORT_FILES:
                 continue
             role, name = family.IMPORT_FILES[section.tag]
             if role in installed:
                 raise ValueError(f"PocketBook update repeats its {role} payload")
-            compressed = family is not pocketbook and section.size >= 2 and source.read(2) == b"\x1f\x8b"
+            compressed = (
+                family is not pocketbook and section.size >= 2 and source.read(2) == b"\x1f\x8b"
+            )
             reader = SectionReader(source, section)
             installed[role] = prepared / name
             with installed[role].open("wb") as target:

@@ -14,7 +14,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from eink_emulator.images.kobo_sd import (
-    BOARDS, HWCFG_OFFSET, SECTOR_SIZE, extract_uboot, identify_board, parse_layout,
+    BOARDS,
+    HWCFG_OFFSET,
+    SECTOR_SIZE,
+    extract_uboot,
+    identify_board,
+    parse_layout,
 )
 
 
@@ -58,8 +63,11 @@ def carve(source_path: Path, output: Path | None, *, model: str | None) -> None:
             for name, partition in (("rootfs.img", root), ("recoveryfs.img", recovery)):
                 offset = partition.start * SECTOR_SIZE
                 remaining = partition.sectors * SECTOR_SIZE
-                if (partition.sectors < 3 or
-                        read_exact(source, offset + 1024, SECTOR_SIZE, limit=limit)[56:58] != b"\x53\xef"):
+                if (
+                    partition.sectors < 3
+                    or read_exact(source, offset + 1024, SECTOR_SIZE, limit=limit)[56:58]
+                    != b"\x53\xef"
+                ):
                     raise ValueError(f"{name} is not an ext filesystem")
                 print(f"Capturing {name} ({remaining:,} bytes)", flush=True)
                 with (staging / name).open("wb") as target:
@@ -79,8 +87,12 @@ def carve(source_path: Path, output: Path | None, *, model: str | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="whole SD image or device, e.g. /dev/rdiskN")
-    parser.add_argument("--model", choices=BOARDS, help="require this model instead of only detecting it")
-    parser.add_argument("--output", type=Path, help="destination (default: firmware/<detected-model>)")
+    parser.add_argument(
+        "--model", choices=BOARDS, help="require this model instead of only detecting it"
+    )
+    parser.add_argument(
+        "--output", type=Path, help="destination (default: firmware/<detected-model>)"
+    )
     args = parser.parse_args()
     try:
         carve(args.source, args.output, model=args.model)
