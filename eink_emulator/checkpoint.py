@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from .catalogue import model_definition
-from .launch import LaunchOptions, RuntimePaths, boot_firmware, drive_cache, launch_command
+from .launch import LaunchOptions, RuntimePaths, launch_command
 from .qemu import QEMU_IMG
 from .storage import Machine, storage_lock, write_json
 from .workspace import BUILD_ROOT
@@ -21,18 +21,14 @@ def plan_capture(machine: Machine, *, ssh_port: int, wifi_ssh_port: int,
                  telnet_port: int) -> tuple[dict, dict[str, Path]]:
     """Return the portable manifest and the host firmware files it needs."""
     definition = model_definition(machine.model)
-    sources = boot_firmware(machine, definition)
     options = LaunchOptions(ssh_port=ssh_port, wifi_ssh_port=wifi_ssh_port,
                             telnet_port=telnet_port, serial_socket=True, qmp_socket=True)
     # Keep portable firmware and socket paths in the saved QEMU arguments.
     # The display is chosen separately for each host at launch.
     runtime_root = Path("{runtime}")
     paths = RuntimePaths(runtime_root / "qmp.sock", runtime_root / "serial.sock", runtime_root / "serial.log")
-    artifacts = {role: Path("{bundle}/firmware") / path.name for role, path in sources.items()}
-    if len(set(artifacts.values())) != len(set(sources.values())):
-        raise ValueError("runtime firmware files share a basename")
-    command = launch_command(machine, definition, artifacts=artifacts, disk=Path("{disk}"),
-                             cache=drive_cache(machine.disk), runtime=paths, options=options)
+    command, sources = launch_command(machine, definition, runtime=paths, options=options,
+                                      disk=Path("{disk}"), firmware_dir=Path("{bundle}/firmware"))
     manifest = {
         "format": 1, "status": "booting", "model": machine.model,
         "profile": machine.profile, "arch": definition.get("qemu_arch", "arm"),

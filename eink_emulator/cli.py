@@ -19,7 +19,7 @@ from .firmware import (
 )
 from .images import addons
 from .instances import create_machine, delete_machine, reset_machine
-from .launch import LaunchOptions, RuntimePaths, boot_firmware, display_args, drive_cache, launch_command
+from .launch import LaunchOptions, RuntimePaths, display_args, launch_command
 from .qemu import QEMU_IMG, QEMU_SYSTEMS, build as build_qemu, require_qemu_tools
 from .qmp import QMPError, qmp_status
 from .ssh import LOGIN_KEY
@@ -62,23 +62,21 @@ def command_run(args: argparse.Namespace) -> None:
     machine = read_machine(args.name)
     runtime = RuntimePaths.for_machine(machine.directory)
     qmp_hint = f"QMP: python3 {shlex.quote(str(ROOT / 'scripts/eink-qmp.py'))} --machine {args.name} status"
-    if not args.dry_run:
-        status = qmp_status(runtime.qmp)
-        if status is not None:
-            print(f"{args.name} is already {status.get('status', 'running')}; reusing the existing QEMU process.")
-            print(qmp_hint)
-            if runtime.serial.exists():
-                print(f"serial socket: {runtime.serial}")
-            else:
-                print("serial remains attached to the original eink run process")
-            return
+    status = None if args.dry_run else qmp_status(runtime.qmp)
+    if status is not None:
+        print(f"{args.name} is already {status.get('status', 'running')}; reusing the existing QEMU process.")
+        print(qmp_hint)
+        if runtime.serial.exists():
+            print(f"serial socket: {runtime.serial}")
+        else:
+            print("serial remains attached to the original eink run process")
+        return
 
     definition = model_definition(machine.model)
     options = LaunchOptions(ssh_port=args.ssh_port, wifi_ssh_port=args.wifi_ssh_port,
                             telnet_port=args.telnet_port, usb_adb_port=args.usb_adb_port,
                             serial_socket=args.serial_socket, qmp_socket=args.qmp_socket)
-    command = launch_command(machine, definition, artifacts=boot_firmware(machine, definition),
-                             disk=machine.disk, cache=drive_cache(machine.disk), runtime=runtime, options=options)
+    command, _ = launch_command(machine, definition, runtime=runtime, options=options)
     command.extend(display_args(args.headless, args.vnc))
     command.extend(args.qemu_args)
     if args.dry_run:
@@ -89,26 +87,28 @@ def command_run(args: argparse.Namespace) -> None:
         print(qmp_hint)
     if args.serial_socket:
         if runtime.serial.exists():
-            fail(f"serial socket path already exists: {runtime.serial}\n"
-                 "Remove it only after confirming that no QEMU process is using it.")
+            raise SystemExit(f"serial socket path already exists: {runtime.serial}\n"
+                             "Remove it only after confirming that no QEMU process is using it.")
         if runtime.serial_log.exists():
             runtime.serial_log.replace(runtime.serial_log.with_suffix(".log.previous"))
         print(f"serial socket: {runtime.serial}")
-    if args.qmp_socket or args.serial_socket:
-        sys.stdout.flush()
-    require_qemu_tools(Path(command[0]))
-    os.execv(command[0], command)
+    exec_qemu(command)
 
 
 def command_qemu(args: argparse.Namespace) -> None:
     if not args.qemu_args:
-        fail("QEMU arguments are required after '--'")
+        raise SystemExit("QEMU arguments are required after '--'")
     qemu = QEMU_SYSTEMS[args.arch]
     command = [str(qemu), *args.qemu_args]
     if args.dry_run:
         print(shlex.join(command))
         return
-    require_qemu_tools(qemu)
+    exec_qemu(command)
+
+
+def exec_qemu(command: list[str]) -> None:
+    require_qemu_tools(Path(command[0]))
+    sys.stdout.flush()
     os.execv(command[0], command)
 
 

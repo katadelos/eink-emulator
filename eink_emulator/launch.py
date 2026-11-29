@@ -57,25 +57,9 @@ def drive_cache(path: Path) -> str:
     return "writeback" if result.stdout.strip() == "btrfs" else "writethrough"
 
 
-def boot_firmware(machine: Machine, definition: dict[str, Any]) -> dict[str, Path]:
-    method = definition.get("boot_method", "bios")
-    if method not in {"bios", "kernel"}:
-        raise ValueError(f"unsupported firmware boot method: {method}")
-    role = "kernel" if method == "kernel" else "bootloader"
-    roles = {role, *definition.get("machine_firmware_properties", {}).values()}
-    missing = roles - definition["firmware"].keys()
-    if missing:
-        raise ValueError(f"model catalogue has undefined runtime firmware roles: {', '.join(sorted(missing))}")
-    if not machine.disk.is_file():
-        raise ValueError(f"machine disk is missing: {machine.disk}")
-    return firmware_for(machine.model, definition, machine.firmware_version, roles=roles)
-
-
 def console_args(definition: dict[str, Any], runtime: RuntimePaths, options: LaunchOptions) -> list[str]:
-    command = []
     serial_index = definition.get("serial_index", 0)
-    for _ in range(serial_index):
-        command.extend(["-serial", "null"])
+    command = ["-serial", "null"] * serial_index
     if definition.get("dual_serial_console"):
         chardev = (
             f"socket,id=console,path={runtime.serial},server=on,wait=off,mux=on,logfile={runtime.serial_log}"
@@ -152,15 +136,33 @@ def display_args(headless: bool, vnc: str | None) -> list[str]:
     return []
 
 
-def launch_command(machine: Machine, definition: dict[str, Any], *, artifacts: dict[str, Path],
-                   disk: Path, cache: str, runtime: RuntimePaths, options: LaunchOptions) -> list[str]:
-    """Render the saved hardware and its host connections, including portable paths."""
+def launch_command(machine: Machine, definition: dict[str, Any], *, runtime: RuntimePaths,
+                   options: LaunchOptions, disk: Path | None = None,
+                   firmware_dir: Path | None = None) -> tuple[list[str], dict[str, Path]]:
+    """Build the command and return the host firmware files needed to run it."""
+    if not machine.disk.is_file():
+        raise ValueError(f"machine disk is missing: {machine.disk}")
     boot_method = definition.get("boot_method", "bios")
-    boot_role = "kernel" if boot_method == "kernel" else "bootloader"
+    try:
+        boot_role = {"bios": "bootloader", "kernel": "kernel"}[boot_method]
+    except KeyError:
+        raise ValueError(f"unsupported firmware boot method: {boot_method}") from None
+    properties = definition.get("machine_firmware_properties", {})
+    roles = {boot_role, *properties.values()}
+    missing = roles - definition["firmware"].keys()
+    if missing:
+        raise ValueError(f"model catalogue has undefined runtime firmware roles: {', '.join(sorted(missing))}")
+    sources = firmware_for(machine.model, definition, machine.firmware_version, roles=roles)
+    artifacts = sources
+    if firmware_dir is not None:
+        artifacts = {role: firmware_dir / path.name for role, path in sources.items()}
+        if len(set(artifacts.values())) != len(set(sources.values())):
+            raise ValueError("runtime firmware files share a basename")
+    cache = drive_cache(machine.disk)
     machine_options = [definition["qemu_machine"]]
     machine_options.extend(f"{key}={value}" for key, value in definition.get("machine_properties", {}).items())
     machine_options.extend(f"{key}={artifacts[role]}"
-                           for key, role in definition.get("machine_firmware_properties", {}).items())
+                           for key, role in properties.items())
     if profile := parse_profile(machine.profile, definition):
         machine_options.append(f"device-profile={profile}")
     command = [str(qemu_system(definition))]
@@ -176,10 +178,10 @@ def launch_command(machine: Machine, definition: dict[str, Any], *, artifacts: d
         f"-{boot_method}", str(artifacts[boot_role]),
         # The emulated card advertises no write cache. Complete writes durably,
         # except on btrfs where writethrough stalls the first boot.
-        "-drive", f"file={disk},if=sd,index={definition['drive_index']},format=qcow2,cache={cache}",
+        "-drive", f"file={disk or machine.disk},if=sd,index={definition['drive_index']},format=qcow2,cache={cache}",
     ])
     command.extend(console_args(definition, runtime, options))
     if not definition.get("allow_reboot"):
         command.append("-no-reboot")
     command.extend(network_args(definition["network"], options))
-    return command
+    return command, sources
