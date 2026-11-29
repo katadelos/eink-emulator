@@ -1,13 +1,12 @@
 """Build a compact Forma eMMC from the live-device partition dumps."""
 from __future__ import annotations
 
-import shutil
 import struct
 import zlib
 from pathlib import Path
 
 from . import kobo_startup, rootfs
-from .common import atomic_output
+from .common import atomic_output, write_payload
 from .fat import write_userstore
 
 DISK_SIZE = 2 * 1024**3
@@ -43,11 +42,6 @@ def build(output: Path, artifacts: dict[str, Path], *, sideloaded: bool = False)
         disk.write(region)
         disk.seek(446 + 2 * 16 + 12)
         disk.write(struct.pack('<I', DISK_SIZE // 512 - USER_START))
-        for source, start, limit in ((prepared, ROOT_START, RECOVERY_START),
-                                     (artifacts['recoveryfs'], RECOVERY_START, USER_START)):
-            if source.stat().st_size > (limit - start) * 512:
-                raise ValueError(f'{source.name} does not fit its Forma partition')
-            disk.seek(start * 512)
-            with source.open('rb') as stream:
-                shutil.copyfileobj(stream, disk)
+        write_payload(disk, (ROOT_START, RECOVERY_START - ROOT_START), prepared)
+        write_payload(disk, (RECOVERY_START, USER_START - RECOVERY_START), artifacts['recoveryfs'])
         write_userstore(disk, start=USER_START, end=DISK_SIZE // 512)

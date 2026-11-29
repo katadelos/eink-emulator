@@ -18,8 +18,8 @@ import zipfile
 from pathlib import Path
 from typing import BinaryIO
 
-from . import bellatrix_waveform, gpt, kobo_startup, ntx_waveform, rootfs
-from .common import atomic_output, copy_sparse
+from . import bellatrix_waveform, gpt, kobo_startup, mt8113, ntx_waveform, rootfs
+from .common import atomic_output, write_payload
 from .fat import write_userstore
 from ..ssh import ensure_login_key
 
@@ -79,19 +79,11 @@ PROFILES = {
     },
 }
 
-# The public update names partitions, while stock fstab and U-Boot require
-# waveform=p8, system_a=p10, recovery=p11, userdata=p12. Factory sector counts
-# are not published; retain the shared MT8113 boot-area offsets and allocate
-# space for the 1 GiB rootfs and an unpopulated recovery slot.
-PARTITIONS = (
-    ("bl2", 1024, 1024), ("UBOOT", 2048, 2048),
-    ("nvram", 36864, 2048), ("boot_a", 38912, 65536),
-    ("tee_a", 104448, 8192), ("hwcfg", 112640, 2048),
-    ("ntxfw", 114688, 2048), ("waveform", 116736, 20480),
-    ("vendor", 137216, 40960), ("system_a", 198656, ROOTFS_SIZE // 512),
-    ("recovery", 198656 + ROOTFS_SIZE // 512, ROOTFS_SIZE // 512),
-)
-USER_START = 198656 + 2 * ROOTFS_SIZE // 512
+# Stock fstab and U-Boot use these GPT names. The public update supplies
+# a 1 GiB rootfs and no recovery payload.
+LAYOUT = mt8113.partitions(DISK_SIZE, ROOTFS_SIZE)
+GPT_NAMES = {"bootloader": "UBOOT", "boot_image": "boot_a", "tee": "tee_a",
+             "rootfs": "system_a", "recoveryfs": "recovery"}
 
 
 def import_files(profile: str) -> dict[str, tuple[str, str]]:
@@ -288,7 +280,7 @@ def ntx_bin(payload: bytes) -> bytes:
     header = bytearray(512)
     header[496:500] = b"\xff\xf5\xaf\xff"
     struct.pack_into("<I", header, 504, len(payload))
-    return header + payload
+    return bytes(header) + payload
 
 
 def hardware_config(*, profile: str) -> bytes:
@@ -321,15 +313,6 @@ def empty_ntx_firmware() -> bytes:
     return ntx_bin(header + b"<--NTXFW}\0")
 
 
-def write_gpt(disk, *, profile: str) -> dict[str, tuple[int, int]]:
-    sectors = DISK_SIZE // 512
-    layout = {name: (start, count) for name, start, count in PARTITIONS}
-    layout["userdata"] = (USER_START, sectors - 33 - USER_START)
-    gpt.write_layout(disk, sectors, layout, namespace=PROFILES[profile]["model"],
-                     partition_guids={"system_a": ROOT_UUID})
-    return layout
-
-
 def build_waveform(output: Path, *, profile: str) -> None:
     """Create the mounted HWTCON waveform fixture; no panel calibration."""
     waveform = bytearray(bellatrix_waveform.build_waveform("elipsa2e"))
@@ -338,7 +321,7 @@ def build_waveform(output: Path, *, profile: str) -> None:
     # The shared driver uses 0x72 for CFA (including GCC16/GLRC16) and 0x58
     # for monochrome panels; Elipsa's 0x59 has no entry in its mode table.
     waveform[0x50] = 0x72 if PROFILES[profile]["colour"] else 0x58
-    ntx_waveform.write_partition(output, waveform, 10 * MIB)
+    ntx_waveform.write_partition(output, waveform, LAYOUT["waveform"][1] * 512)
 
 
 def build(output: Path, artifacts: dict[str, Path], *, profile: str) -> None:
@@ -352,21 +335,16 @@ def build(output: Path, artifacts: dict[str, Path], *, profile: str) -> None:
         build_waveform(waveform, profile=profile)
         with atomic_output(output) as staging, staging.open("w+b") as disk:
             disk.truncate(DISK_SIZE)
-            layout = write_gpt(disk, profile=profile)
+            layout = {GPT_NAMES.get(role, role): extent for role, extent in LAYOUT.items()}
+            gpt.write_layout(disk, DISK_SIZE // 512, layout, namespace=PROFILES[profile]["model"],
+                             partition_guids={"system_a": ROOT_UUID})
             sources = {
-                "UBOOT": artifacts["bootloader"], "boot_a": artifacts["boot_image"],
-                "bl2": artifacts["bl2"], "tee_a": artifacts["tee"],
-                "system_a": prepared, "waveform": waveform,
+                "bootloader": artifacts["bootloader"], "boot_image": artifacts["boot_image"],
+                "bl2": artifacts["bl2"], "tee": artifacts["tee"], "rootfs": prepared,
+                "waveform": waveform, "hwcfg": hardware_config(profile=profile),
+                "ntxfw": empty_ntx_firmware(),
             }
-            for partition, source in sources.items():
-                start, sectors = layout[partition]
-                if source.stat().st_size > sectors * 512:
-                    raise ValueError(f"{source.name} exceeds its Tolino {partition} partition")
-                copy_sparse(source, disk, start * 512)
-            disk.seek(layout["hwcfg"][0] * 512)
-            disk.write(hardware_config(profile=profile))
-            disk.seek(layout["ntxfw"][0] * 512)
-            # A valid empty NTX firmware table declares that factory light and
-            # panel calibration tables are unavailable in the public update.
-            disk.write(empty_ntx_firmware())
-            write_userstore(disk, start=USER_START, end=DISK_SIZE // 512 - 33)
+            for role, source in sources.items():
+                write_payload(disk, LAYOUT[role], source)
+            start, sectors = LAYOUT["userdata"]
+            write_userstore(disk, start=start, end=start + sectors)

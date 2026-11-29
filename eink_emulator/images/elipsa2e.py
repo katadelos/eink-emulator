@@ -1,30 +1,22 @@
 """Compact Elipsa 2E eMMC, using stock FIT firmware and partition dumps."""
 from __future__ import annotations
 
-import shutil
 import struct
 import subprocess
 import zlib
 from pathlib import Path
 
-from . import bellatrix_waveform, kobo_startup, ntx_waveform, rootfs
-from .common import atomic_output
+from . import bellatrix_waveform, kobo_startup, mt8113, ntx_waveform, rootfs
+from .common import atomic_output, write_payload
 from .fat import write_userstore
 
 DISK_SIZE = 2 * 1024**3
-USER_START = 1427456
-PARTITIONS = (
-    ("bl2", 1024, 1024), ("bootloader", 2048, 2048),
-    ("nvram", 36864, 2048), ("boot_image", 38912, 65536),
-    ("tee", 104448, 8192), ("hwcfg", 112640, 2048),
-    ("ntxfw", 114688, 2048), ("waveform", 116736, 20480),
-    ("vendor", 137216, 40960), ("rootfs", 198656, 614400),
-    ("recoveryfs", 813056, 614400),
-)
+ROOTFS_SIZE = 300 * 1024**2
+LAYOUT = mt8113.partitions(DISK_SIZE, ROOTFS_SIZE)
 
 
 def prepare_root(source: Path, output: Path, *, sideloaded: bool) -> None:
-    rootfs.copy_source(source, output, maximum_size=300 * 1024**2)
+    rootfs.copy_source(source, output, maximum_size=ROOTFS_SIZE)
     # The live dump has a coherent, fully flushed inode table but stale journal
     # transactions. Replaying those resurrects old inode mappings over current
     # files. Validate the captured filesystem directly, on our disposable copy.
@@ -53,13 +45,14 @@ def write_gpt(disk, region: bytes) -> None:
     if count != 128 or entry_size != 128 or table_lba != 2:
         raise ValueError("Unexpected Elipsa 2E GPT geometry")
     table = bytearray(region[table_lba * 512:table_lba * 512 + count * entry_size])
-    for index, (_, start, sectors) in enumerate(PARTITIONS):
-        if struct.unpack_from("<QQ", table, index * 128 + 32) != (start, start + sectors - 1):
-            raise ValueError(f"Unexpected Elipsa 2E partition {index + 1}")
-    if struct.unpack_from("<Q", table, 11 * 128 + 32)[0] != USER_START:
-        raise ValueError("Unexpected Elipsa 2E userstore offset")
     last = DISK_SIZE // 512 - 1
-    struct.pack_into("<Q", table, 11 * 128 + 40, last - 33)
+    for index, (role, (start, sectors)) in enumerate(LAYOUT.items()):
+        offset = index * entry_size + 32
+        first, end = struct.unpack_from("<QQ", table, offset)
+        if first != start or (role != "userdata" and end != start + sectors - 1):
+            raise ValueError(f"Unexpected Elipsa 2E partition {index + 1} ({role})")
+        if role == "userdata":
+            struct.pack_into("<Q", table, offset + 8, start + sectors - 1)
     struct.pack_into("<I", header, 88, zlib.crc32(table))
     mbr = bytearray(region[:512])
     struct.pack_into("<I", mbr, 446 + 12, last)
@@ -78,30 +71,18 @@ def write_gpt(disk, region: bytes) -> None:
         disk.write(table)
 
 
-def build_waveform_partition(output: Path) -> None:
-    """Stock rcS mounts p8 at /data/init_bin; HWTCON reads wf_lut.gz."""
-    sectors = next(count for role, _, count in PARTITIONS if role == "waveform")
-    ntx_waveform.write_partition(output, bellatrix_waveform.build_waveform("elipsa2e"), sectors * 512)
-
-
 def build(output: Path, artifacts: dict[str, Path], *, sideloaded: bool = False) -> None:
     prepared = output.with_name("prepared-rootfs.img")
     prepare_root(artifacts["rootfs"], prepared, sideloaded=sideloaded)
     waveform = output.with_suffix(".waveform.img")
-    build_waveform_partition(waveform)
+    ntx_waveform.write_partition(waveform, bellatrix_waveform.build_waveform("elipsa2e"),
+                                 LAYOUT["waveform"][1] * 512)
+    sources = artifacts | {"rootfs": prepared, "waveform": waveform}
     with atomic_output(output) as staging, staging.open("wb") as disk:
         disk.truncate(DISK_SIZE)
         write_gpt(disk, artifacts["boot_region"].read_bytes())
-        for role, start, sectors in PARTITIONS:
-            if role == "rootfs":
-                source = prepared
-            elif role == "waveform":
-                source = waveform
-            else:
-                source = artifacts[role]
-            if source.stat().st_size > sectors * 512:
-                raise ValueError(f"{source.name} exceeds its Elipsa 2E partition")
-            disk.seek(start * 512)
-            with source.open("rb") as stream:
-                shutil.copyfileobj(stream, disk)
-        write_userstore(disk, start=USER_START, end=DISK_SIZE // 512 - 33)
+        for role, extent in LAYOUT.items():
+            if role != "userdata":
+                write_payload(disk, extent, sources[role])
+        start, sectors = LAYOUT["userdata"]
+        write_userstore(disk, start=start, end=start + sectors)

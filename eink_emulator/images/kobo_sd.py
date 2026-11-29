@@ -1,13 +1,12 @@
 """Carve and rebuild supported Kobo SD cards without copying their userstore."""
 from __future__ import annotations
 
-import shutil
 import struct
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import kobo_startup, rootfs
-from .common import atomic_output
+from .common import atomic_output, write_payload
 from .fat import write_userstore
 
 SECTOR_SIZE = 512
@@ -191,8 +190,6 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str,
             disk.write(b"\x0c")
         disk.seek(446 + 2 * 16 + 12)
         disk.write(struct.pack("<I", USERSTORE_SIZE // SECTOR_SIZE))
-        for source, partition in ((prepared, root), (artifacts["recoveryfs"], recovery)):
-            disk.seek(partition.start * SECTOR_SIZE)
-            with source.open("rb") as stream:
-                shutil.copyfileobj(stream, disk)
+        write_payload(disk, (root.start, root.sectors), prepared)
+        write_payload(disk, (recovery.start, recovery.sectors), artifacts["recoveryfs"])
         write_userstore(disk, start=user.start, end=user_end)

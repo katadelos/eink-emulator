@@ -75,14 +75,24 @@ def copy_sparse(source_path: Path, destination: BinaryIO, destination_offset: in
             position = data_end
 
 
+def write_payload(disk: BinaryIO, extent: tuple[int, int], payload: Path | bytes) -> None:
+    """Write a payload into an empty partition, bounded by its sector extent."""
+    start, sectors = extent
+    size = len(payload) if isinstance(payload, bytes) else payload.stat().st_size
+    if size > sectors * 512:
+        raise ValueError(f"{size}-byte payload exceeds the {sectors}-sector partition at {start}")
+    if isinstance(payload, bytes):
+        disk.seek(start * 512)
+        disk.write(payload)
+    else:
+        copy_sparse(payload, disk, start * 512)
+
+
 def write_partition(
     image_path: Path,
     layout: dict[str, tuple[int, int]],
     name: str,
     payload_path: Path,
 ) -> None:
-    start, sectors = layout[name]
-    if payload_path.stat().st_size > sectors * 512:
-        raise SystemExit(f"{payload_path}: payload is larger than the '{name}' partition")
     with image_path.open("r+b", buffering=0) as image:
-        copy_sparse(payload_path, image, start * 512)
+        write_payload(image, layout[name], payload_path)
