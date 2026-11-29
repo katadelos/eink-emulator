@@ -128,18 +128,18 @@ def initialize_factory_data(image: Path, layout: dict[str, tuple[int, int]]) -> 
 
 def build(
     image: Path, *, platform: str, boot_image: Path, firmware_image: Path,
-    rootfs_image: Path,
+    original_rootfs: Path, prepared_root: Path,
     size: int = 8 * 1024**3,
 ) -> None:
     if platform not in PLATFORM_NAMESPACES:
         raise ValueError(f"unsupported MT8115 image platform: {platform}")
-    for payload in (boot_image, firmware_image, rootfs_image):
+    for payload in (boot_image, firmware_image, original_rootfs):
         if not payload.is_file():
             raise ValueError(f"missing {platform} firmware: {payload}")
-    rootfs_size = rootfs_image.stat().st_size
+    rootfs_size = original_rootfs.stat().st_size
     if rootfs_size % 512 or rootfs_size < 64:
         raise ValueError(f"{platform} rootfs must be a sector-aligned AVB image")
-    with rootfs_image.open("rb") as stream:
+    with original_rootfs.open("rb") as stream:
         stream.seek(-64, 2)
         if stream.read(4) != b"AVBf":
             raise ValueError(f"{platform} rootfs is missing its stock AVB footer")
@@ -153,9 +153,7 @@ def build(
     with tempfile.TemporaryDirectory(
         prefix=".mt8115-prepared-", dir=image.parent,
     ) as temporary:
-        prepared_root = Path(temporary) / "rootfs.img"
         prepared_boot = Path(temporary) / "boot.img"
-        rootfs.copy_source(rootfs_image, prepared_root)
         rootfs.prepare_offline_setup(prepared_root)
         rootfs.transform_file(
             prepared_root, "/etc/shadow", "0100600", rootfs.blank_root_password,

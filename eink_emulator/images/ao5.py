@@ -1,4 +1,4 @@
-"""Compose Amaro and Julep storage from stock AO5 firmware."""
+"""Compose the shared Prosecco, Amaro and Julep storage layout."""
 
 from __future__ import annotations
 
@@ -8,11 +8,12 @@ from pathlib import Path
 from . import bellatrix, bellatrix3, bellatrix_waveform, rootfs, scribe_waveform_partition
 
 MIB = 1024**2
-ROOTFS_SIZES = {"amaro": 1280 * MIB, "julep": 1536 * MIB}
+ROOTFS_SIZES = {"prosecco": 1024 * MIB, "amaro": 1280 * MIB, "julep": 1536 * MIB}
+NAMESPACES = {"prosecco": "kt7-prosecco", "amaro": "pw7-amaro", "julep": "cs2-julep"}
 
 
 def partitions(rootfs_size: int) -> list[tuple[str, int]]:
-    # Both platforms fix keys=p3, pdata=p5, root=p8, local=p9, user=p10.
+    # The stock images fix keys=p3, pdata=p5, root=p8, local=p9, user=p10.
     return [
         ("kernel", 64 * MIB),
         ("wfm", 64 * MIB),
@@ -27,30 +28,29 @@ def partitions(rootfs_size: int) -> list[tuple[str, int]]:
 
 
 def build(
-    image: Path, *, board: str, boot_image: Path, rootfs_image: Path,
+    image: Path, *, board: str, boot_image: Path, original_rootfs: Path, prepared_rootfs: Path,
     size: int = 8 * 1024**3,
 ) -> None:
     if board not in ROOTFS_SIZES:
-        raise ValueError(f"unsupported AO5 board: {board}")
+        raise ValueError(f"unsupported board: {board}")
     rootfs_size = ROOTFS_SIZES[board]
-    for payload in (boot_image, rootfs_image):
+    for payload in (boot_image, original_rootfs):
         if not payload.is_file():
             raise ValueError(f"missing {board} firmware: {payload}")
-    if rootfs_image.stat().st_size != rootfs_size:
+    if original_rootfs.stat().st_size != rootfs_size:
         raise ValueError(f"{board} requires the original {rootfs_size // MIB} MiB rootfs image")
     if size % 512:
         raise ValueError("AO5 disk must be sector-aligned")
 
     layout = bellatrix.create_image(
         image, size, partitions=partitions(rootfs_size),
-        namespace="pw7-amaro" if board == "amaro" else "cs2-julep",
+        namespace=NAMESPACES[board],
     )
     bellatrix.write_partition(image, layout, "kernel", boot_image)
     with tempfile.TemporaryDirectory(prefix=f".{board}-prepared-", dir=image.parent) as temporary:
         work = Path(temporary)
-        prepared = work / "rootfs.img"
-        rootfs.prepare_ao5(rootfs_image, prepared, maximum_size=rootfs_size)
-        bellatrix.write_partition(image, layout, "rootfs", prepared)
+        rootfs.prepare_ao5(prepared_rootfs, board=board)
+        bellatrix.write_partition(image, layout, "rootfs", prepared_rootfs)
         waveform = bellatrix_waveform.write_waveform(
             work / "synthetic-waveform", product=board,
         )
@@ -60,7 +60,7 @@ def build(
             volume_label="EINK WFM   ",
         )
         bellatrix.write_partition(image, layout, "wfm", waveform_image)
-    bellatrix3.initialize_persistent_filesystems(image, layout, rootfs_image)
+    bellatrix3.initialize_persistent_filesystems(image, layout, original_rootfs)
     bellatrix.initialize_factory_data(image, layout)
     bellatrix.initialize_miscdata(image, layout)
     bellatrix.create_ext4_userstore(image, layout, eager_inode_init=True)

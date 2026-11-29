@@ -197,27 +197,26 @@ def kindlet_keystore(kindlet: bytes, existing: bytes, work: Path) -> bytes:
     return keystore.read_bytes()
 
 
-def install_root_files(source: Path, output: Path, system: Path, *, check: str) -> None:
-    """Copy source to output and add every file under system, owned by root."""
-    rootfs.copy_source(source, output)
+def install_root_files(image: Path, system: Path, *, check: str) -> None:
+    """Add staged files to the writable rootfs and verify the installed payload."""
     commands = []
     for path in sorted(system.rglob("*")):
         destination = "/" + path.relative_to(system).as_posix()
         if path.is_dir():
             # debugfs can leave an allocated inode pointing to a free block
             # when mkdir tries to link a directory name that already exists.
-            if not rootfs.file_exists(source, destination):
+            if not rootfs.file_exists(image, destination):
                 commands.append(f"mkdir {destination}")
         else:
             commands.extend([f"rm {destination}", f'write "{path}" {destination}',
                              f"set_inode_field {destination} mode {0o100000 | (path.stat().st_mode & 0o7777):07o}",
                              f"set_inode_field {destination} uid 0", f"set_inode_field {destination} gid 0"])
-    rootfs.run_many(output, commands, writable=True)
+    rootfs.run_many(image, commands, writable=True)
     # debugfs does not propagate allocation failures through its exit code.
     checks = [system / check.lstrip("/")]
     checks.extend(sorted((system / "usr/share/eink-addons/opkg").glob("*")))
     verified = [system.parent / f"verify-{index}.bin" for index in range(len(checks))]
-    rootfs.run_many(output, [
+    rootfs.run_many(image, [
         f'dump /{path.relative_to(system)} "{copy}"' for path, copy in zip(checks, verified)
     ])
     for path, copy in zip(checks, verified):
@@ -225,10 +224,10 @@ def install_root_files(source: Path, output: Path, system: Path, *, check: str) 
             raise SystemExit("cannot write add-on payload to rootfs (check free filesystem space)")
 
 
-def prepare_jbsh(source: Path, output: Path, options: dict[str, Any]) -> Path:
+def install_jbsh(image: Path, options: dict[str, Any]) -> None:
     """Install the pinned jb.sh and a job that runs it before the first framework start."""
     script = download(options["assets"]["jbsh"])
-    with tempfile.TemporaryDirectory(prefix="eink-jbsh-", dir=output.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="eink-jbsh-", dir=image.parent) as temporary:
         system = Path(temporary) / "root"
         write(system, "/usr/share/eink-addons/jb.sh", script.read_bytes(), 0o755)
         write(system, "/usr/sbin/qemu-jbsh", (SOURCES / "qemu-jbsh").read_bytes(), 0o755)
@@ -236,24 +235,24 @@ def prepare_jbsh(source: Path, output: Path, options: dict[str, Any]) -> Path:
         write(system, "/usr/share/eink-addons/jbsh-shims/reboot",
               b"#!/bin/sh\ntouch /var/local/eink-addons/jbsh-reboot\n", 0o755)
         prepare_startup(system, options, ["/usr/sbin/qemu-jbsh"])
-        install_root_files(source, output, system, check="/usr/share/eink-addons/jb.sh")
-    return output
+        install_root_files(image, system, check="/usr/share/eink-addons/jb.sh")
 
 
-def prepare(source: Path, output: Path, options: dict[str, Any]) -> Path:
-    """Inject root files plus a first-boot data-volume payload into a copy."""
+def install(image: Path, options: dict[str, Any]) -> None:
+    """Install add-ons into the writable rootfs before board-specific edits."""
     if options.get("jbsh"):
-        return prepare_jbsh(source, output, options)
+        install_jbsh(image, options)
+        return
     if not options.get("jailbreak"):
-        with tempfile.TemporaryDirectory(prefix="eink-addons-", dir=output.parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix="eink-addons-", dir=image.parent) as temporary:
             system = Path(temporary) / "root"
             prepare_startup(system, options, [])
             check = "/usr/sbin/qemu-opkg" if options.get("opkg") else "/etc/motd"
-            install_root_files(source, output, system, check=check)
-        return output
+            install_root_files(image, system, check=check)
+        return
     model = options["model"]
     assets = {name: download(asset) for name, asset in options["assets"].items()}
-    with tempfile.TemporaryDirectory(prefix="eink-addons-", dir=output.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="eink-addons-", dir=image.parent) as temporary:
         work = Path(temporary)
         system, data = work / "root", work / "data"
         system.mkdir()
@@ -319,5 +318,4 @@ def prepare(source: Path, output: Path, options: dict[str, Any]) -> Path:
             for path in sorted(data.iterdir()):
                 archive.add(path, arcname=path.name, filter=root_owner)
         prepare_startup(system, options, ["/usr/sbin/qemu-kindle-addons"])
-        install_root_files(source, output, system, check="/usr/share/eink-addons/data.tar.gz")
-    return output
+        install_root_files(image, system, check="/usr/share/eink-addons/data.tar.gz")

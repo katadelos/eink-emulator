@@ -261,7 +261,7 @@ def ensure_base(model: str, definition: dict[str, Any], artifacts: dict[str, Pat
     staging_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{model}-", dir=staging_root) as temporary:
         raw = Path(temporary) / "disk.raw"
-        source = build_raw_image(definition, artifacts, raw)
+        source = build_raw_image(model, definition, artifacts, raw)
         families = base_families(ROOT, QEMU_IMG, model=model)
         parents = families.get((model, source.stat().st_size), [])
         write_base(QEMU_IMG, source, "raw", base, backing=parents[0] if parents else None)

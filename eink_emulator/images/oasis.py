@@ -24,10 +24,6 @@ ZELDA_PARTITIONS = [
 ]
 
 
-def build_duet(output: Path, *, kernel: Path, rootfs: Path) -> None:
-    imx6_mmc.build(output, kernel, rootfs, layout="duet")
-
-
 def build_zelda(output: Path, *, boot_image: Path, rootfs: Path) -> None:
     layout = bellatrix.create_image(
         output, DISK_SIZE, partitions=ZELDA_PARTITIONS, namespace="zelda"

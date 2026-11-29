@@ -100,9 +100,9 @@
     "qemu_arch": "aarch64",
     "qemu_machine": "mt8110-bellatrix",
     "memory": "1G",
-    "builder": "kt7",
+    "builder": "ao5",
     "ftvdb_package": "com.lab126.eink.prosecco.os",
-    "rootfs_overrides": ["bellatrix", "oasis"],
+    "rootfs_overrides": ["oasis"],
     "drive_index": 0,
     "network": {
       "usb": {

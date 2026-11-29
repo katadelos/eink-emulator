@@ -78,14 +78,15 @@ def run_many(image: Path, commands: list[str], *, writable: bool = False) -> Non
 
 
 def copy_source(source: Path, output: Path, *, maximum_size: int | None = None) -> None:
-    with source.open("rb") as input_file, output.open("wb") as output_file:
-        shutil.copyfileobj(input_file, output_file, 8 * 1024 * 1024)
-    if maximum_size is not None and output.stat().st_size > maximum_size:
+    if maximum_size is not None and source.stat().st_size > maximum_size:
         raise SystemExit(f"rootfs exceeds its {maximum_size}-byte partition")
-    with output.open("rb") as image:
-        image.seek(EXT_MAGIC_OFFSET)
-        if image.read(2) != b"\x53\xef":
+    with source.open("rb") as input_file:
+        input_file.seek(EXT_MAGIC_OFFSET)
+        if input_file.read(2) != b"\x53\xef":
             raise SystemExit("rootfs is not an ext filesystem")
+        input_file.seek(0)
+        with output.open("wb") as output_file:
+            shutil.copyfileobj(input_file, output_file, 8 * 1024 * 1024)
 
 
 def replace_file(image: Path, source: Path, destination: str, mode: str) -> None:
@@ -327,6 +328,14 @@ def install_overrides(
     run_many(image, commands, writable=True)
 
 
+def install_jobs(image: Path, group: str, *jobs: str, disabled: tuple[str, ...] = ()) -> None:
+    files = {name: name for name in jobs}
+    files.update(dict.fromkeys(disabled, "qemu-disabled-service"))
+    install_overrides(image, group, {
+        f"/etc/upstart/{name}.conf": (f"{source}.conf", "0100644") for name, source in files.items()
+    })
+
+
 def remove_usb_storage(contents: str) -> str:
     contents, count = re.subn(
         r"\bmodprobe g_(?:mass|file)_storage[^\n;]*",
@@ -387,9 +396,7 @@ def prepare_usb_network(
         **{f"/etc/upstart/{name}.conf": ("disabled.conf", "0100644")
            for name in ("mtp", "usbnetd", "usbnet-autostart")},
     })
-    install_overrides(image=image, group="kindle", replacements={
-        "/etc/upstart/qemu-sdk-activate.conf": ("qemu-sdk-activate.conf", "0100644"),
-    })
+    install_jobs(image, "kindle", "qemu-sdk-activate")
     prepare_ssh(image, early_kindle=early_gadget)
 
 
@@ -486,172 +493,87 @@ def prepare_offline_setup(image: Path, *, sysv: bool = False) -> None:
     install_overrides(image=image, group="kindle", replacements=replacements)
 
 
-def prepare_tequila(source: Path, output: Path) -> None:
-    copy_source(source, output)
-    prepare_offline_setup(output, sysv=True)
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    transform_file(output, "/etc/modules.yoshi", "0100644", lambda text:
+def prepare_tequila(image: Path) -> None:
+    prepare_offline_setup(image, sysv=True)
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
+    transform_file(image, "/etc/modules.yoshi", "0100644", lambda text:
                    re.sub(r"(?m)^g_file_storage[^\n]*$",
                           "g_ether host_addr=ee:49:00:00:00:00 "
                           "dev_addr=ee:19:00:00:00:00", text))
     # Tequila uses SysV init; reserve its network gadget before usbnetd starts.
-    prepare_network_routes(output)
-    install_overrides(image=output, group="network", replacements={
+    prepare_network_routes(image)
+    install_overrides(image=image, group="network", replacements={
         "/etc/rc5.d/S82qemu-usb-network": ("qemu-usb-network", "0100755"),
         "/etc/rc5.d/S91qemu-wifi-setup": ("qemu-wifi-setup", "0100755"),
     })
     # SysV switches runlevels after rcS; let init supervise the event listener
     # after startup, as Upstart does on the later Kindles.
-    transform_file(output, "/etc/inittab", "0100644", lambda text:
+    transform_file(image, "/etc/inittab", "0100644", lambda text:
                    text + "\nqnet:2345:respawn:/usr/sbin/qemu-network-events\n")
-    run_many(output, ["rm /etc/rc5.d/S81usbnetd", "rm /etc/rc5.d/S82usbnet",
+    run_many(image, ["rm /etc/rc5.d/S81usbnetd", "rm /etc/rc5.d/S82usbnet",
                       "rm /etc/rc5.d/S62usbnet-preinit"], writable=True)
-    prepare_ssh(output, early_kindle=True, sysv=True)
+    prepare_ssh(image, early_kindle=True, sysv=True)
 
 
-def prepare_wario(source: Path, output: Path) -> None:
-    copy_source(source, output)
-    prepare_offline_setup(output)
-    install_overrides(image=output, group="wario", replacements={
-        "/etc/upstart/perfd.conf": ("perfd.conf", "0100644"),
-        "/etc/upstart/prevent-screensaver.conf": ("prevent-screensaver.conf", "0100644"),
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    prepare_usb_network(output)
+def prepare_wario_heisenberg(image: Path, *, group: str) -> None:
+    prepare_offline_setup(image)
+    install_jobs(image, group, "perfd", "prevent-screensaver", "qemu-wake-gui")
+    if group == "heisenberg":
+        install_jobs(image, group, "qemu-disable-kpp-boot", disabled=("testd",))
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
+    prepare_usb_network(image)
 
 
-def prepare_heisenberg(source: Path, output: Path) -> None:
-    copy_source(source, output)
-    prepare_offline_setup(output)
-    install_overrides(image=output, group="heisenberg", replacements={
-        "/etc/upstart/perfd.conf": ("perfd.conf", "0100644"),
-        "/etc/upstart/prevent-screensaver.conf": ("prevent-screensaver.conf", "0100644"),
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-    })
-    install_overrides(image=output, group="heisenberg", replacements={
-        "/etc/upstart/qemu-disable-kpp-boot.conf": ("qemu-disable-kpp-boot.conf", "0100644"),
-        "/etc/upstart/testd.conf": ("qemu-disabled-service.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    prepare_usb_network(output)
+def prepare_jaeger_stinger(image: Path) -> None:
+    prepare_offline_setup(image)
+    install_jobs(image, "oasis", "console", "prevent-screensaver", "qemu-wake-gui", "qemu-disable-kpp-boot")
+    install_jobs(image, "rex", "qemu-seed-locale")
+    install_jobs(image, "bellatrix", "qemu-skip-oobe")
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
+    prepare_usb_network(image)
 
 
-def prepare_kt4(source: Path, output: Path) -> None:
-    copy_source(source, output, maximum_size=512 * 1024**2)
-    prepare_offline_setup(output)
-    install_overrides(image=output, group="oasis", replacements={
-        "/etc/upstart/console.conf": ("console.conf", "0100644"),
-        "/etc/upstart/prevent-screensaver.conf": ("prevent-screensaver.conf", "0100644"),
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-        "/etc/upstart/qemu-disable-kpp-boot.conf": ("qemu-disable-kpp-boot.conf", "0100644"),
-    })
-    install_overrides(image=output, group="rex", replacements={
-        "/etc/upstart/qemu-seed-locale.conf": ("qemu-seed-locale.conf", "0100644"),
-    })
-    install_overrides(image=output, group="bellatrix", replacements={
-        "/etc/upstart/qemu-skip-oobe.conf": ("qemu-skip-oobe.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    prepare_usb_network(output)
+def prepare_oasis(image: Path) -> None:
+    prepare_offline_setup(image)
+    install_jobs(image, "oasis", "perfd", "console", "prevent-screensaver", "qemu-wake-gui",
+                 "qemu-disable-kpp-boot", disabled=("testd",))
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
+    prepare_usb_network(image)
 
 
-def prepare_koa3(source: Path, output: Path) -> None:
-    copy_source(source, output, maximum_size=512 * 1024**2)
-    prepare_offline_setup(output)
-    install_overrides(image=output, group="oasis", replacements={
-        "/etc/upstart/console.conf": ("console.conf", "0100644"),
-        "/etc/upstart/prevent-screensaver.conf": ("prevent-screensaver.conf", "0100644"),
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-        "/etc/upstart/qemu-disable-kpp-boot.conf": ("qemu-disable-kpp-boot.conf", "0100644"),
-    })
-    install_overrides(image=output, group="rex", replacements={
-        "/etc/upstart/qemu-seed-locale.conf": ("qemu-seed-locale.conf", "0100644"),
-    })
-    install_overrides(image=output, group="bellatrix", replacements={
-        "/etc/upstart/qemu-skip-oobe.conf": ("qemu-skip-oobe.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    prepare_usb_network(output)
-
-
-def prepare_oasis(source: Path, output: Path) -> None:
-    copy_source(source, output)
-    prepare_offline_setup(output)
-    install_overrides(image=output, group="oasis", replacements={
-        "/etc/upstart/perfd.conf": ("perfd.conf", "0100644"),
-        "/etc/upstart/console.conf": ("console.conf", "0100644"),
-        "/etc/upstart/prevent-screensaver.conf": ("prevent-screensaver.conf", "0100644"),
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-    })
-    install_overrides(image=output, group="oasis", replacements={
-        "/etc/upstart/qemu-disable-kpp-boot.conf": ("qemu-disable-kpp-boot.conf", "0100644"),
-        "/etc/upstart/testd.conf": ("qemu-disabled-service.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    prepare_usb_network(output)
-
-
-def prepare_whitney(source: Path, output: Path, *, maximum_size: int) -> None:
-    copy_source(source, output, maximum_size=maximum_size)
-    prepare_offline_setup(output)
+def prepare_yoshi_touch(image: Path, *, group: str) -> None:
+    prepare_offline_setup(image)
     transform_file(
-        output,
+        image,
         "/etc/upstart/framework_setup.conf",
         "0100644",
         extend_framework_timeout,
     )
-    install_overrides(image=output, group="whitney", replacements={
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-        "/etc/upstart/ttsd.conf": ("ttsd.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100640", blank_root_password)
-    prepare_usb_network(output, early_gadget=True)
+    install_jobs(image, group, "qemu-wake-gui", "ttsd")
+    transform_file(image, "/etc/shadow", "0100640", blank_root_password)
+    prepare_usb_network(image, early_gadget=True)
 
 
-def prepare_celeste(source: Path, output: Path, *, maximum_size: int) -> None:
-    copy_source(source, output, maximum_size=maximum_size)
-    prepare_offline_setup(output)
+def prepare_rex(image: Path) -> None:
+    prepare_offline_setup(image)
     transform_file(
-        output,
+        image,
         "/etc/upstart/framework_setup.conf",
         "0100644",
         extend_framework_timeout,
     )
-    install_overrides(image=output, group="celeste", replacements={
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-        "/etc/upstart/ttsd.conf": ("ttsd.conf", "0100644"),
-    })
-    transform_file(output, "/etc/shadow", "0100640", blank_root_password)
-    prepare_usb_network(output, early_gadget=True)
-
-
-def prepare_rex(source: Path, output: Path) -> None:
-    copy_source(source, output)
-    prepare_offline_setup(output)
-    transform_file(
-        output,
-        "/etc/upstart/framework_setup.conf",
-        "0100644",
-        extend_framework_timeout,
-    )
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    install_overrides(image=output, group="rex", replacements={
-        "/etc/upstart/qemu-wake-gui.conf": ("qemu-wake-gui.conf", "0100644"),
-        "/etc/upstart/qemu-disable-kpp-boot.conf": ("qemu-disable-kpp-boot.conf", "0100644"),
-        "/etc/upstart/qemu-seed-locale.conf": ("qemu-seed-locale.conf", "0100644"),
-    })
-    prepare_usb_network(output)
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
+    install_jobs(image, "rex", "qemu-wake-gui", "qemu-disable-kpp-boot", "qemu-seed-locale")
+    prepare_usb_network(image)
 
 
 def prepare_bellatrix(
-    source: Path, output: Path, *, maximum_size: int, board: str
+    image: Path, *, board: str
 ) -> None:
     if board not in {"cava", "malbec", "rossini", "sangria", "sangria-color"}:
         raise ValueError(f"unsupported Bellatrix board: {board}")
-    copy_source(source, output, maximum_size=maximum_size)
     varlocal_mount = ("/etc/upstart/varlocal_functions", "0100755")
-    inline_varlocal = not file_exists(output, varlocal_mount[0])
+    inline_varlocal = not file_exists(image, varlocal_mount[0])
     if inline_varlocal:
         # Releases up to at least 5.16.3, on every board, mount var-local in
         # the upstart job; the layout follows the firmware version.
@@ -677,7 +599,7 @@ def prepare_bellatrix(
         ),
         ("/etc/shadow", "0100600", blank_root_password),
     ]
-    if inline_varlocal and not file_exists(output, "/opt/amazon/factory_fresh"):
+    if inline_varlocal and not file_exists(image, "/opt/amazon/factory_fresh"):
         transforms.append((*varlocal_mount, bellatrix_patch_factory_fresh))
     if board not in {"cava", "malbec"}:
         transforms.insert(
@@ -695,7 +617,7 @@ def prepare_bellatrix(
         ))
     # 5.20.1 still calls dump-stack on a framework timeout but no longer
     # ships it, so there is no gdb run to suppress.
-    if board == "sangria-color" and file_exists(output, "/usr/bin/dump-stack"):
+    if board == "sangria-color" and file_exists(image, "/usr/bin/dump-stack"):
         transforms.insert(
             2,
             ("/usr/bin/dump-stack", "0100755", bellatrix_patch_dump_stack),
@@ -710,60 +632,24 @@ def prepare_bellatrix(
             ),
         )
     for destination, mode, transform in transforms:
-        transform_file(output, destination, mode, transform)
+        transform_file(image, destination, mode, transform)
 
-    install_overrides(image=output, group="bellatrix", replacements={
-        "/etc/upstart/prevent-screensaver.conf": (
-            "prevent-screensaver.conf",
-            "0100644",
-        ),
-        "/etc/upstart/qemu-skip-oobe.conf": (
-            "qemu-skip-oobe.conf",
-            "0100644",
-        ),
-        "/etc/upstart/tzd.conf": ("tzd.conf", "0100644"),
-        "/etc/upstart/registrationd.conf": ("registrationd.conf", "0100644"),
-        "/etc/upstart/minerva_service.conf": (
-            "qemu-disabled-service.conf",
-            "0100644",
-        ),
-        "/etc/upstart/minervad.conf": (
-            "qemu-disabled-service.conf",
-            "0100644",
-        ),
-    })
-    prepare_usb_network(output, mass_storage=board in {"malbec", "cava"})
-
-
-def prepare_kt7(source: Path, output: Path) -> None:
-    """Prepare Prosecco's stock startup with offline Home and local access."""
-    copy_source(source, output, maximum_size=1024 * 1024**2)
-    prepare_offline_setup(output)
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    install_overrides(image=output, group="oasis", replacements={
-        "/etc/upstart/console.conf": ("console.conf", "0100644"),
-    })
-    prepare_usb_network(output, mass_storage=False)
-
-
-def prepare_ao5(source: Path, output: Path, *, maximum_size: int) -> None:
-    """Prepare AO5 stock startup with offline Home and local access."""
-    copy_source(source, output, maximum_size=maximum_size)
-    prepare_offline_setup(output)
-    transform_file(output, "/etc/shadow", "0100600", blank_root_password)
-    transform_file(
-        output, "/etc/upstart/framework_setup.conf", "0100644",
-        extend_framework_timeout,
+    install_jobs(
+        image, "bellatrix", "prevent-screensaver", "qemu-skip-oobe",
+        "tzd", "registrationd", disabled=("minerva_service", "minervad"),
     )
-    install_overrides(image=output, group="oasis", replacements={
-        "/etc/upstart/console.conf": ("console.conf", "0100644"),
-    })
-    install_overrides(image=output, group="bellatrix", replacements={
-        "/etc/upstart/prevent-screensaver.conf": (
-            "prevent-screensaver.conf", "0100644",
-        ),
-    })
-    prepare_usb_network(output, mass_storage=False)
+    prepare_usb_network(image, mass_storage=board in {"malbec", "cava"})
+
+
+def prepare_ao5(image: Path, *, board: str) -> None:
+    """Prepare Prosecco, Amaro and Julep startup for offline Home and local access."""
+    prepare_offline_setup(image)
+    transform_file(image, "/etc/shadow", "0100600", blank_root_password)
+    if board != "prosecco":
+        transform_file(image, "/etc/upstart/framework_setup.conf", "0100644", extend_framework_timeout)
+        install_jobs(image, "bellatrix", "prevent-screensaver")
+    install_jobs(image, "oasis", "console")
+    prepare_usb_network(image, mass_storage=False)
 
 
 def bellatrix3_patch_framework(contents: str) -> str:
@@ -813,7 +699,7 @@ def bellatrix3_patch_varlocal_permissions(contents: str) -> str:
 
 
 def prepare_bellatrix3(
-    source: Path, output: Path, *, board: str, waveform: Path,
+    image: Path, *, board: str, waveform: Path,
 ) -> None:
     """Install the Scribe development boot jobs in a generated rootfs copy.
 
@@ -822,7 +708,6 @@ def prepare_bellatrix3(
     """
     if board not in {"barolo", "pisco"}:
         raise ValueError(f"unsupported Bellatrix3 board: {board}")
-    copy_source(source, output, maximum_size=768 * 1024**2)
     # Published /etc/deviceTypes.conf maps production serial codes to these
     # product types. DVT serial tattoos are absent; liblab126utils supports
     # /var/local/deviceType.txt as its explicit override before serial lookup.
@@ -834,22 +719,22 @@ def prepare_bellatrix3(
         device_type.write(product_type)
         device_type.flush()
         replace_file(
-            output, Path(device_type.name), "/etc/qemu-device-type", "0100644",
+            image, Path(device_type.name), "/etc/qemu-device-type", "0100644",
         )
     transform_file(
-        output, "/etc/upstart/framework.conf", "0100644",
+        image, "/etc/upstart/framework.conf", "0100644",
         bellatrix3_patch_framework,
     )
     transform_file(
-        output, "/etc/upstart/system.conf", "0100644",
+        image, "/etc/upstart/system.conf", "0100644",
         bellatrix3_patch_system_permissions,
     )
     transform_file(
-        output, "/etc/upstart/filesystems_var_local.conf", "0100644",
+        image, "/etc/upstart/filesystems_var_local.conf", "0100644",
         bellatrix3_patch_varlocal_permissions,
     )
     transform_file(
-        output, "/etc/upstart/framework_setup.conf", "0100644",
+        image, "/etc/upstart/framework_setup.conf", "0100644",
         extend_framework_timeout,
     )
 
@@ -860,10 +745,10 @@ def prepare_bellatrix3(
         return contents.replace(old, "\nrespawn\nnormal exit 0\n", 1)
 
     transform_file(
-        output, "/etc/upstart/sysctl.conf", "0100644",
+        image, "/etc/upstart/sysctl.conf", "0100644",
         stop_successful_sysctl,
     )
-    install_overrides(image=output, group="bellatrix3", replacements={
+    install_overrides(image=image, group="bellatrix3", replacements={
         "/usr/sbin/qemu-runtime-permissions": (
             "qemu-runtime-permissions", "0100755",
         ),
@@ -876,21 +761,10 @@ def prepare_bellatrix3(
             "qemu-review-awake.conf", "0100644",
         ),
     })
-    install_overrides(image=output, group="bellatrix", replacements={
-        "/etc/upstart/tzd.conf": ("tzd.conf", "0100644"),
-        "/etc/upstart/registrationd.conf": ("registrationd.conf", "0100644"),
-        **{
-            f"/etc/upstart/{service}.conf": (
-                "qemu-disabled-service.conf", "0100644",
-            )
-            for service in (
-                "minerva_service", "minervad",
-            )
-        },
-    })
-    run_many(output, [
+    install_jobs(image, "bellatrix", "tzd", "registrationd", disabled=("minerva_service", "minervad"))
+    run_many(image, [
         "mkdir /data/init_bin",
         "set_inode_field /data/init_bin mode 040755",
     ], writable=True)
-    replace_file(output, waveform, "/data/init_bin/wf_lut.gz", "0100644")
-    prepare_usb_network(output, mass_storage=False)
+    replace_file(image, waveform, "/data/init_bin/wf_lut.gz", "0100644")
+    prepare_usb_network(image, mass_storage=False)
