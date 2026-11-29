@@ -7,7 +7,7 @@ from typing import Any
 
 from . import (
     addons, ao5, bellatrix, bellatrix3, celeste, elipsa2e, forma, heisenberg, kobo, kobo_sd, kt4, kt7, mt8115, oasis,
-    pocketbook, pocketbook_b288, remarkable, remarkablepp, rex, rootfs, tequila, tolino, wario, whitney,
+    pocketbook_update, remarkable, remarkablepp, rex, rootfs, tequila, tolino, wario, whitney,
 )
 
 
@@ -39,16 +39,8 @@ def build_raw_image(
         elipsa2e.build(output, artifacts, sideloaded=definition.get("sideloaded", False))
     elif builder == "tolino":
         tolino.build(output, artifacts, profile=definition["image_profile"])
-    elif builder in pocketbook.BOARDS:
-        pocketbook.build(output, artifacts, model=builder)
-    elif builder in pocketbook_b288.BOARDS:
-        pocketbook_b288.build(output, artifacts, model=builder)
-    elif builder in {"pocketbook-634k3", "pocketbook-700k3", "pocketbook-743k3"}:
-        from . import pocketbook_b300
-        pocketbook_b300.build(output, artifacts, model=builder)
-    elif builder == "pocketbook-627":
-        from . import pocketbook_a13
-        pocketbook_a13.build(output, artifacts, model=builder)
+    elif builder in pocketbook_update.FAMILIES:
+        pocketbook_update.FAMILIES[builder].build(output, artifacts, model=builder)
     elif builder in {"remarkable1", "remarkable2"}:
         remarkable.build(output, artifacts, model=builder)
     elif builder == "remarkablepp":

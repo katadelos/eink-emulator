@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import gzip
 import io
 import shutil
 import struct
 import subprocess
 import tarfile
 import tempfile
-import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +15,7 @@ from pathlib import Path
 from . import rootfs
 from .common import atomic_output
 from .forma import write_userstore
+from .pocketbook_firmware import validate_filesystems, validate_uimage
 
 MIB = 1024**2
 SECTOR_SIZE = 512
@@ -24,7 +23,6 @@ DISK_SIZE = 2032 * MIB
 NTX_DISK_SIZE = 2 * 1024**3
 PB801_DISK_SIZE = 4 * 1024**3
 UBOOT_OFFSET = 0x400
-HEADER_SIZE = 0x400
 IMPORT_FILES = {
     ord("u"): ("bootloader", "u-boot.bin"),
     ord("k"): ("kernel", "uImage"),
@@ -300,36 +298,19 @@ BOARDS = {
 }
 
 
-def validate_firmware(artifacts: dict[str, Path], board: Board) -> None:
+def validate_firmware(artifacts: dict[str, Path], *, model: str) -> None:
     """Check the stock i.MX loader, uImage and matching ext filesystems."""
+    board = BOARDS[model]
     layout = board.layout
     with artifacts["bootloader"].open("rb") as stream:
         if stream.read(4) != b"\xd1\x00\x20\x40":
             raise ValueError("PocketBook U-Boot is missing its i.MX IVT")
     if artifacts["bootloader"].stat().st_size > layout.env_offset - UBOOT_OFFSET:
         raise ValueError("PocketBook U-Boot overlaps the environment region")
-    with artifacts["kernel"].open("rb") as stream:
-        header = stream.read(64)
-    if len(header) != 64 or header[:4] != b"\x27\x05\x19\x56":
-        raise ValueError("PocketBook kernel must be a legacy uImage")
-    if struct.unpack_from(">I", header, 12)[0] + 64 != artifacts["kernel"].stat().st_size:
-        raise ValueError("PocketBook kernel uImage is truncated or has trailing data")
+    validate_uimage(artifacts["kernel"])
     if artifacts["kernel"].stat().st_size > layout.kernel_size:
         raise ValueError("PocketBook kernel exceeds its raw boot region")
-    for index, role in enumerate(("rootfs", "applications")):
-        image = artifacts[role]
-        if image.stat().st_size > layout.partitions[index][1]:
-            raise ValueError(f"PocketBook {role} exceeds its partition")
-        with image.open("rb") as stream:
-            stream.seek(1024)
-            superblock = stream.read(1024)
-        if len(superblock) != 1024 or superblock[56:58] != b"\x53\xef":
-            raise ValueError(f"PocketBook {role} is not an ext filesystem")
-        blocks = struct.unpack_from("<I", superblock, 4)[0]
-        block_shift = struct.unpack_from("<I", superblock, 24)[0]
-        if (not blocks or block_shift > 2 or
-                blocks * (1024 << block_shift) > image.stat().st_size):
-            raise ValueError(f"PocketBook {role} filesystem is truncated")
+    validate_filesystems(artifacts, root_size=layout.partitions[0][1], app_size=layout.partitions[1][1])
     for role in layout.logo_offsets.keys() & artifacts.keys():
         validate_logo(role, artifacts[role].read_bytes(), board)
 
@@ -378,94 +359,6 @@ def extract_logos(
         path.write_bytes(data)
         installed[role] = path
     return installed
-
-
-def import_update(package: Path, destination: Path, *, model: str) -> dict[str, Path]:
-    """Install original boot/filesystem payloads and logos for the chosen board."""
-    board = BOARDS[model]
-    if not package.is_file():
-        raise SystemExit(f"firmware package does not exist: {package}")
-    if destination.exists():
-        raise SystemExit(f"firmware destination already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix=f".{destination.name}-import-", dir=destination.parent,
-    ) as temporary:
-        workspace = Path(temporary)
-        container = package
-        if zipfile.is_zipfile(package):
-            container = workspace / "SWUPDATE.BIN"
-            with zipfile.ZipFile(package) as archive:
-                members = [member for member in archive.infolist()
-                           if member.filename.upper() == "SWUPDATE.BIN" and not member.is_dir()]
-                if len(members) != 1:
-                    raise ValueError("PocketBook update ZIP must contain one SWUPDATE.BIN")
-                with archive.open(members[0]) as source, container.open("wb") as target:
-                    shutil.copyfileobj(source, target)
-        with container.open("rb") as source:
-            compressed = source.read(2) == b"\x1f\x8b"
-        if compressed:
-            expanded = workspace / "update.bin"
-            with gzip.open(container, "rb") as source, expanded.open("wb") as target:
-                shutil.copyfileobj(source, target)
-            container = expanded
-
-        prepared = workspace / "prepared"
-        prepared.mkdir()
-        installed: dict[str, Path] = {}
-        logo_scripts = {}
-        extents = []
-        container_size = container.stat().st_size
-        with container.open("rb") as source:
-            header = source.read(HEADER_SIZE)
-            if len(header) != HEADER_SIZE or header[:16] != b"PocketBookUpdate":
-                raise ValueError("PocketBook update has an invalid header")
-            if (header[16:36].split(b"\0", 1)[0] != board.update_model or
-                    (model == "pocketbook-512" and
-                     header[36:48].split(b"\0", 1)[0] != b"D512.15.7")):
-                raise ValueError(f"PocketBook update is not for {model}")
-            for position in range(0x100, HEADER_SIZE, 16):
-                tag, _, relative, size = struct.unpack_from("<IIII", header, position)
-                if not tag:
-                    break
-                offset = HEADER_SIZE + relative
-                if not size or offset > container_size or size > container_size - offset:
-                    raise ValueError("PocketBook update section lies outside its container")
-                extents.append((offset, offset + size))
-                stage = (position - 0x100) // 16
-                if stage in board.logo_sources and tag == ord("@"):
-                    source.seek(offset)
-                    logo_scripts[stage] = source.read(size)
-                if tag not in IMPORT_FILES:
-                    continue
-                role, name = IMPORT_FILES[tag]
-                if role in installed:
-                    raise ValueError(f"PocketBook update repeats its {role} payload")
-                source.seek(offset)
-                with (prepared / name).open("wb") as target:
-                    remaining = size
-                    while remaining:
-                        data = source.read(min(remaining, 8 * MIB))
-                        if not data:
-                            raise ValueError(f"PocketBook update has a truncated {role} payload")
-                        target.write(data)
-                        remaining -= len(data)
-                installed[role] = prepared / name
-            else:
-                raise ValueError("PocketBook update section table has no terminator")
-        extents.sort()
-        if any(left[1] > right[0] for left, right in zip(extents, extents[1:])):
-            raise ValueError("PocketBook update contains overlapping sections")
-        missing = {role for role, _ in IMPORT_FILES.values()} - installed.keys()
-        if missing:
-            raise ValueError(f"PocketBook update is missing: {', '.join(sorted(missing))}")
-        for stage, script in logo_scripts.items():
-            installed.update(extract_logos(
-                script, prepared, board.logo_sources[stage], board,
-            ))
-        validate_firmware(installed, board)
-        prepared.replace(destination)
-    return {role: destination / path.name for role, path in installed.items()}
 
 
 def prepare_root(source: Path, output: Path, board: Board) -> None:
@@ -588,7 +481,7 @@ def build(output: Path, artifacts: dict[str, Path], *, model: str) -> None:
     board = BOARDS[model]
     layout = board.layout
     partitions = layout.partitions
-    validate_firmware(artifacts, board)
+    validate_firmware(artifacts, model=model)
     prepared = output.with_name("prepared-rootfs.img")
     prepare_root(artifacts["rootfs"], prepared, board)
     secure = output.with_name("secure.img")

@@ -23,7 +23,7 @@ from typing import Any, Callable
 from . import ftvdb, kobo
 from .extensions import LocalCommand, discover_commands
 from .firmware import import_recovery
-from .images import addons, build_raw_image, pocketbook, pocketbook_b288, tolino
+from .images import addons, build_raw_image, pocketbook_update, tolino
 from .qemu import build as build_qemu
 from .ssh import LOGIN_KEY, ensure_login_key
 from .storage import (
@@ -911,16 +911,8 @@ def command_import(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     package = Path(args.package).resolve()
     destination = FIRMWARE_ROOT / args.model
-    if definition["builder"] in pocketbook.BOARDS:
-        installed = pocketbook.import_update(package, destination, model=definition["builder"])
-    elif definition["builder"] in pocketbook_b288.BOARDS:
-        installed = pocketbook_b288.import_update(package, destination, model=definition["builder"])
-    elif definition["builder"] in {"pocketbook-634k3", "pocketbook-700k3", "pocketbook-743k3"}:
-        from .images import pocketbook_b300
-        installed = pocketbook_b300.import_update(package, destination, model=definition["builder"])
-    elif definition["builder"] == "pocketbook-627":
-        from .images import pocketbook_a13
-        installed = pocketbook_a13.import_update(package, destination, model=definition["builder"])
+    if args.model in pocketbook_update.FAMILIES:
+        installed = pocketbook_update.import_update(package, destination, model=args.model)
     elif definition["builder"] in {"remarkable1", "remarkable2", "remarkablepp"}:
         from .images import remarkable
         installed = remarkable.import_update(package, destination, model=definition["builder"])
@@ -1064,7 +1056,7 @@ def main() -> None:
         )
         with storage_lock(BUILD_ROOT) if changes_storage else nullcontext():
             args.handler(args)
-    except OSError as error:
+    except (OSError, ValueError, EOFError) as error:
         fail(str(error))
     except subprocess.CalledProcessError as error:
         fail(f"command failed with exit status {error.returncode}: {shlex.join(error.cmd)}")

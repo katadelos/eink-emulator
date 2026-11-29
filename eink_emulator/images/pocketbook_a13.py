@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import gzip
 import shutil
 import struct
 import subprocess
 import tempfile
-import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +13,7 @@ from pathlib import Path
 from . import rootfs
 from .common import atomic_output
 from .forma import write_userstore
+from .pocketbook_firmware import validate_filesystems
 from .pocketbook import build_waveform as waveform_header
 from .pocketbook_b288 import factory_font_cache_seed, partition_entry, write_bootfs
 
@@ -70,83 +69,7 @@ def validate_firmware(artifacts: dict[str, Path], *, model: str) -> None:
     if (len(head) != 8 or head[:4] != bytes.fromhex("453dcd28") or
             struct.unpack_from("<I", head, 4)[0] != recovery.stat().st_size):
         raise ValueError("PocketBook A13 recovery must be a complete cramfs image")
-    for role, partition in (("rootfs", 3), ("applications", 4)):
-        image = artifacts[role]
-        with image.open("rb") as stream:
-            stream.seek(1024)
-            sb = stream.read(1024)
-        if (len(sb) != 1024 or sb[56:58] != b"\x53\xef" or
-                image.stat().st_size > PARTITIONS[partition][3]):
-            raise ValueError(f"PocketBook A13 {role} must be an ext filesystem that fits its partition")
-        blocks, = struct.unpack_from("<I", sb, 4)
-        shift, = struct.unpack_from("<I", sb, 24)
-        if not blocks or shift > 2 or blocks * (1024 << shift) > image.stat().st_size:
-            raise ValueError(f"PocketBook A13 {role} filesystem is truncated")
-
-
-def import_update(package: Path, destination: Path, *, model: str) -> dict[str, Path]:
-    board = BOARDS[model]
-    if not package.is_file():
-        raise SystemExit(f"firmware package does not exist: {package}")
-    if destination.exists():
-        raise SystemExit(f"firmware destination already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f".{model}-import-", dir=destination.parent) as temporary:
-        work = Path(temporary)
-        container = package
-        if zipfile.is_zipfile(container):
-            container = work / "SWUPDATE.BIN"
-            with zipfile.ZipFile(package) as archive:
-                members = [n for n in archive.namelist() if Path(n).name == "SWUPDATE.BIN"]
-                if len(members) != 1:
-                    raise ValueError("PocketBook ZIP must contain one SWUPDATE.BIN")
-                with archive.open(members[0]) as source, container.open("wb") as target:
-                    shutil.copyfileobj(source, target)
-        with container.open("rb") as stream:
-            compressed = stream.read(2) == b"\x1f\x8b"
-        if compressed:
-            unpacked = work / "update.bin"
-            with gzip.open(container, "rb") as source, unpacked.open("wb") as target:
-                shutil.copyfileobj(source, target)
-            container = unpacked
-        prepared = work / "prepared"
-        prepared.mkdir()
-        installed = {}
-        extents = []
-        with container.open("rb") as source:
-            header = source.read(1024)
-            if (len(header) != 1024 or header[:16] != b"PocketBookUpdate" or
-                    header[16:36].split(b"\0", 1)[0] != board.update_model):
-                raise ValueError(f"PocketBook update does not identify {model}")
-            for position in range(0x100, 0x400, 16):
-                tag, _, offset, size = struct.unpack_from("<4I", header, position)
-                if not tag:
-                    break
-                offset += 1024
-                if not size or offset + size > container.stat().st_size:
-                    raise ValueError("PocketBook update section is truncated")
-                extents.append((offset, offset + size))
-                if tag not in IMPORT_FILES:
-                    continue
-                role, name = IMPORT_FILES[tag]
-                if role in installed:
-                    raise ValueError(f"PocketBook update repeats {role}")
-                source.seek(offset)
-                payload = source.read(size)
-                if payload[:2] == b"\x1f\x8b":
-                    payload = gzip.decompress(payload)
-                installed[role] = prepared / name
-                installed[role].write_bytes(payload)
-            else:
-                raise ValueError("PocketBook section table has no terminator")
-        extents.sort()
-        if any(a[1] > b[0] for a, b in zip(extents, extents[1:])):
-            raise ValueError("PocketBook update contains overlapping sections")
-        if set(installed) != {role for role, _ in IMPORT_FILES.values()}:
-            raise ValueError("PocketBook update is missing required boot or filesystem payloads")
-        validate_firmware(installed, model=model)
-        prepared.replace(destination)
-    return {role: destination / path.name for role, path in installed.items()}
+    validate_filesystems(artifacts, root_size=PARTITIONS[3][3], app_size=PARTITIONS[4][3])
 
 
 def write_partition_tables(disk) -> None:
