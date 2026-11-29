@@ -8,8 +8,24 @@ version = "0.1.0"
 description = "Run e-reader firmware in QEMU"
 requires-python = ">=3.10"
 
+[project.optional-dependencies]
+dev = ["pre-commit>=4"]
+
 [project.scripts]
 eink = "eink_emulator.cli:main"
 
 [tool.setuptools]
 packages = ["eink_emulator", "eink_emulator.images"]
+
+[tool.black]
+line-length = 100
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "T10"]
+
+[tool.ruff.lint.per-file-ignores]
+# Standalone scripts add the checkout to sys.path before importing eink_emulator.
+"scripts/*.py" = ["E402"]

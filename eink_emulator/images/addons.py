@@ -313,7 +313,7 @@ def install(image: Path, options: dict[str, Any]) -> None:
         with tarfile.open(payload, "w:gz", format=tarfile.USTAR_FORMAT) as archive:
             def root_owner(info: tarfile.TarInfo) -> tarfile.TarInfo:
                 info.uid = info.gid = 0
-                info.uname = info.gname = "root"
+                info.uname = info.gname = "root"  # noqa: V101 (tar header fields)
                 return info
             for path in sorted(data.iterdir()):
                 archive.add(path, arcname=path.name, filter=root_owner)

@@ -1,0 +1,28 @@
+repos:
+  - repo: git@github.com:pre-commit/pre-commit-hooks.git
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+
+  - repo: git@github.com:astral-sh/ruff-pre-commit.git
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+
+  - repo: git@github.com:psf/black-pre-commit-mirror.git
+    rev: 26.10.1
+    hooks:
+      - id: black
+
+  - repo: git@github.com:jendrikseipp/vulture.git
+    rev: v2.16
+    hooks:
+      - id: vulture
+        # Include every caller, even when a commit only deletes Python files.
+        always_run: true
+        entry: bash -o pipefail -c 'git ls-files -z -- eink "*.py" | xargs -0 vulture'

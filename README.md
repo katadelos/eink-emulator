@@ -83,3 +83,18 @@ process and keeps its port mappings.
 - [Install Kindle packages with opkg or set up a jailbroken instance](docs/kindle-addons.md)
 - [Run a bootloader directly](docs/advanced-cli.md#run-a-bootloader-directly) or [add a local CLI command](docs/advanced-cli.md#add-a-local-command)
 - [See how the emulator adapts vendor firmware](docs/guest-overrides.md)
+
+## Python development
+
+Install the Git hooks once per checkout in a virtual environment.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[dev]'
+pre-commit install
+```
+
+On commit, Ruff checks staged Python files and sorts imports, Black formats
+them, and Vulture checks for unused code across the tracked Python sources.
+Run `pre-commit run --all-files` to check the whole checkout.
