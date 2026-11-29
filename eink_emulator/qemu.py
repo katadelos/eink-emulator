@@ -7,12 +7,15 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
+from .workspace import ROOT
 
-ROOT = Path(__file__).resolve().parent.parent
 QEMU_ROOT = ROOT / "qemu"
-BUILD_ROOT = QEMU_ROOT / "build"
-TARGETS = ("qemu-system-arm", "qemu-system-aarch64", "qemu-img")
+QEMU_BUILD = QEMU_ROOT / "build"
+QEMU_SYSTEMS = {arch: QEMU_BUILD / f"qemu-system-{arch}" for arch in ("arm", "aarch64")}
+QEMU_IMG = QEMU_BUILD / "qemu-img"
+TARGETS = tuple(path.name for path in (*QEMU_SYSTEMS.values(), QEMU_IMG))
 
 
 def run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
@@ -43,7 +46,7 @@ def sign_macos_binaries() -> None:
     if not codesign:
         raise SystemExit("codesign is required to prepare QEMU on macOS")
     for target in TARGETS:
-        binary = BUILD_ROOT / target
+        binary = QEMU_BUILD / target
         if xattr:
             for attribute in ("com.apple.FinderInfo", "com.apple.ResourceFork"):
                 subprocess.run(
@@ -58,8 +61,24 @@ def sign_macos_binaries() -> None:
 def build() -> None:
     """Initialise, configure, and build only the QEMU targets this project uses."""
     run(["git", "-C", str(ROOT), "submodule", "update", "--init", "qemu"])
-    if not (BUILD_ROOT / "build.ninja").is_file():
+    if not (QEMU_BUILD / "build.ninja").is_file():
         configure()
-    run(["ninja", "-C", str(BUILD_ROOT), *TARGETS])
+    run(["ninja", "-C", str(QEMU_BUILD), *TARGETS])
     if sys.platform == "darwin":
         sign_macos_binaries()
+
+
+def qemu_system(definition: dict[str, Any]) -> Path:
+    arch = definition.get("qemu_arch", "arm")
+    try:
+        return QEMU_SYSTEMS[arch]
+    except KeyError:
+        raise ValueError(f"unsupported QEMU architecture in model catalogue: {arch}")
+
+
+def require_qemu_tools(qemu: Path) -> None:
+    if not qemu.is_file() or not QEMU_IMG.is_file():
+        print("QEMU is not built; building it now.")
+        build()
+    if not qemu.is_file() or not QEMU_IMG.is_file():
+        raise ValueError("QEMU build completed without the required executables")

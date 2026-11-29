@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import gzip
+import urllib.parse
 import shutil
 import struct
 import subprocess
 import tarfile
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
+
+from . import ftvdb, kobo
+from .catalogue import load_catalogue
+from .images import pocketbook_update, remarkable, tolino
+from .workspace import DOWNLOADS_ROOT, FIRMWARE_ROOT, ROOT, VERSIONS_ROOT
 
 
 def carve_ao5_dump(
@@ -176,3 +183,167 @@ def extract_rootfs_firmware(directory: Path, definition: dict[str, Any]) -> None
     for role, guest_path, output in outputs:
         if not output.is_file() or not output.stat().st_size:
             raise SystemExit(f"rootfs is missing {role}: {guest_path}")
+
+
+def firmware_directory(model: str, version: str | None = None) -> Path:
+    return VERSIONS_ROOT / model / version if version else FIRMWARE_ROOT / model
+
+
+@dataclass(frozen=True)
+class Artifact:
+    role: str
+    required: bool
+    candidates: tuple[Path, ...]
+    matches: tuple[Path, ...]
+
+    @property
+    def status(self) -> str:
+        if not self.matches:
+            return "missing"
+        return "present" if len(self.matches) == 1 else "ambiguous"
+
+
+def inventory(definition: dict[str, Any], directory: Path, roles: set[str] | None = None) -> list[Artifact]:
+    result = []
+    for group in ("firmware", "optional_firmware"):
+        for role, names in definition.get(group, {}).items():
+            if roles is None or role in roles:
+                candidates = tuple(directory / name for name in names)
+                matches = tuple(path for path in candidates if path.is_file())
+                result.append(Artifact(role, group == "firmware", candidates, matches))
+    return result
+
+
+def firmware_for(model: str, definition: dict[str, Any], version: str | None = None,
+                 *, roles: set[str] | None = None) -> dict[str, Path]:
+    artifacts = inventory(definition, firmware_directory(model, version), roles)
+    missing = []
+    selected = {}
+    for item in artifacts:
+        if len(item.matches) > 1:
+            raise ValueError(f"multiple files supplied for {model} {item.role}: " + ", ".join(map(str, item.matches)))
+        if item.matches:
+            selected[item.role] = item.matches[0]
+        elif item.required:
+            missing.append(" or ".join(map(str, item.candidates)))
+    if missing:
+        hint = f"Download it again with: eink download --model {model} {version}" if version else f"See {ROOT / 'docs/firmware.md'}."
+        raise ValueError("missing required firmware:\n  " + "\n  ".join(missing) + "\n" + hint)
+    return selected
+
+
+def version_status(definition: dict[str, Any], directory: Path) -> str:
+    for item in inventory(definition, directory):
+        if len(item.matches) > 1 or (item.required and not item.matches):
+            return "incomplete"
+    return "installed"
+
+
+def installed_versions(model: str, definition: dict[str, Any]) -> dict[Path, str]:
+    return {path: version_status(definition, path)
+            for path in sorted((VERSIONS_ROOT / model).glob("[!.]*")) if path.is_dir()}
+
+
+def import_package(model: str, definition: dict[str, Any], package: Path, destination: Path) -> dict[str, Path]:
+    builder = definition["builder"]
+    if model in pocketbook_update.FAMILIES:
+        return pocketbook_update.import_update(package, destination, model=model)
+    if builder in {"remarkable1", "remarkable2", "remarkablepp"}:
+        return remarkable.import_update(package, destination, model=builder)
+    if builder == "tolino":
+        return tolino.import_update(package, destination, profile=definition["image_profile"])
+    if "recovery_import" in definition:
+        return import_recovery(package=package, destination=destination, definition=definition)
+    raise ValueError(f"firmware package import is not supported for {model}")
+
+
+@dataclass(frozen=True)
+class FirmwareSource:
+    """Where a model's downloadable releases are listed and how they import."""
+
+    name: str
+    package: str
+    releases: Callable[[], list[ftvdb.Release]]
+
+
+def downloadable(definition: dict[str, Any]) -> bool:
+    return definition["builder"] == "tolino" or bool(
+        definition.get("ftvdb_package") and "recovery_import" in definition
+    )
+
+
+def firmware_source(model: str, definition: dict[str, Any]) -> FirmwareSource:
+    if definition["builder"] == "tolino":
+        # One update serves every Tolino; the importer picks the model's kernel.
+        return FirmwareSource(
+            "Kobo", "tolino", kobo.releases,
+        )
+    if not downloadable(definition):
+        supported = sorted(name for name, value in load_catalogue().items() if downloadable(value))
+        raise ValueError(f"firmware downloads are not supported for {model} (supported: {', '.join(supported)})")
+    package = definition["ftvdb_package"]
+    return FirmwareSource(
+        "FTVDB", package, lambda: ftvdb.releases(package),
+    )
+
+
+def resolve_release(model: str, source: FirmwareSource, version: str) -> ftvdb.Release:
+    available = source.releases()
+    if not available:
+        raise ValueError(f"{source.name} lists no firmware for {model}")
+    if version == "latest":
+        return available[-1]
+    for release in available:
+        if release.version == version:
+            return release
+    raise ValueError(
+        f"{source.name} has no {version} release for {model} (available: "
+        + ", ".join(release.version for release in reversed(available)) + ")"
+    )
+
+
+def install_version(model: str, definition: dict[str, Any], version: str) -> str:
+    """Use a complete installed version offline, or fetch and import its release."""
+    source = firmware_source(model, definition)
+    latest = version == "latest"
+    release = None
+    if latest:
+        release = resolve_release(model, source, version)
+        version = release.version
+    elif not ftvdb.valid_version(version):
+        raise ValueError(f"invalid firmware version {version!r} (expected a version such as 5.20.1, or 'latest')")
+    destination = firmware_directory(model, version)
+    missing = []
+    if destination.exists():
+        if not destination.is_dir():
+            raise ValueError(f"firmware destination is not a directory: {destination}")
+        for item in inventory(definition, destination):
+            if item.status == "ambiguous":
+                raise ValueError(f"ambiguous {item.role} in {destination}: " + ", ".join(map(str, item.matches)))
+            if item.required and not item.matches:
+                missing.append(item)
+        if not missing:
+            if latest:
+                print(f"latest {definition['description']} firmware is {version} (already installed)")
+            return version
+
+    if release is None:
+        release = resolve_release(model, source, version)
+    suffix = Path(urllib.parse.urlparse(release.urls[0]).path).suffix or ".bin"
+    cached = ftvdb.fetch(release, DOWNLOADS_ROOT / f"{source.package}-{release.version}{suffix}")
+    print(f"Importing firmware {release.version} into {destination.relative_to(ROOT)}", flush=True)
+    if missing:
+        # Repair only missing roles. Existing files can include local modifications.
+        with tempfile.TemporaryDirectory(prefix=".repair-", dir=destination.parent) as temporary:
+            staged = Path(temporary) / "firmware"
+            fresh = import_package(model, definition, cached, staged)
+            for item in missing:
+                source_path = fresh[item.role]
+                target = destination / source_path.relative_to(staged)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source_path.replace(target)
+        firmware_for(model, definition, release.version)
+    else:
+        import_package(model, definition, cached, destination)
+    cached.unlink()
+    return release.version

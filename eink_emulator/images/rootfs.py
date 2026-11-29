@@ -11,9 +11,9 @@ from functools import cache
 from pathlib import Path
 
 from ..ssh import ensure_login_key
+from ..workspace import ROOT
 from .common import find_tool
 
-ROOT = Path(__file__).resolve().parents[2]
 OVERRIDES = ROOT / "guest-overrides"
 ADDITIONS = ROOT / "guest-additions"
 EXT_MAGIC_OFFSET = 1024 + 56

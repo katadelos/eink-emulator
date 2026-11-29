@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -13,19 +12,22 @@ import socket
 import subprocess
 import sys
 import tempfile
-import urllib.parse
 from contextlib import nullcontext
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from . import ftvdb, kobo
+from . import ftvdb
+from .bases import ensure_base
+from .catalogue import load_catalogue, model_definition, parse_profile
 from .extensions import LocalCommand, discover_commands
-from .firmware import import_recovery
-from .images import addons, build_raw_image, pocketbook_update, tolino
-from .qemu import build as build_qemu
-from .ssh import LOGIN_KEY, ensure_login_key
+from .firmware import (
+    firmware_directory, firmware_for, firmware_source, import_package,
+    install_version, installed_versions, inventory,
+)
+from .images import addons
+from .qemu import QEMU_IMG, QEMU_SYSTEMS, build as build_qemu, qemu_system, require_qemu_tools
+from .ssh import LOGIN_KEY
 from .storage import (
     base_families,
     disk_info,
@@ -34,22 +36,11 @@ from .storage import (
     storage_lock,
     unused_bases,
     write_base,
+    write_json,
 )
 
-ROOT = Path(__file__).resolve().parent.parent
-CATALOGUE = ROOT / "models.json"
-FIRMWARE_ROOT = ROOT / "firmware"
-VERSIONS_ROOT = FIRMWARE_ROOT / "versions"
-MACHINES_ROOT = ROOT / "machines"
-BUILD_ROOT = ROOT / "build"
-BASES_ROOT = BUILD_ROOT / "images"
-DOWNLOADS_ROOT = BUILD_ROOT / "downloads"
-QEMU_BUILD = ROOT / "qemu" / "build"
-QEMU_SYSTEMS = {
-    "arm": QEMU_BUILD / "qemu-system-arm",
-    "aarch64": QEMU_BUILD / "qemu-system-aarch64",
-}
-QEMU_IMG = QEMU_BUILD / "qemu-img"
+from .workspace import BASES_ROOT, BUILD_ROOT, FIRMWARE_ROOT, MACHINES_ROOT, ROOT
+
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
@@ -57,222 +48,13 @@ def fail(message: str) -> None:
     raise SystemExit(message)
 
 
-def load_catalogue() -> dict[str, dict[str, Any]]:
-    try:
-        value = json.loads(CATALOGUE.read_text())
-    except (OSError, json.JSONDecodeError) as error:
-        fail(f"cannot read model catalogue: {error}")
-    if not isinstance(value, dict):
-        fail("model catalogue must contain an object")
-    return value
-
-
-def model_definition(name: str) -> dict[str, Any]:
-    catalogue = load_catalogue()
-    try:
-        return catalogue[name]
-    except KeyError:
-        fail(f"unknown model '{name}' (choose from: {', '.join(sorted(catalogue))})")
-
-
 def validate_name(name: str) -> None:
     if not NAME_RE.fullmatch(name):
         fail("machine name must start with a lowercase letter or digit and contain only lowercase letters, digits, '-' or '_'")
 
 
-def firmware_directory(model: str, version: str | None = None) -> Path:
-    return VERSIONS_ROOT / model / version if version else FIRMWARE_ROOT / model
-
-
-def selected_artifacts(
-    model: str, definition: dict[str, Any], *, required: bool, version: str | None = None,
-) -> dict[str, Path]:
-    group = "firmware" if required else "optional_firmware"
-    directory = firmware_directory(model, version)
-    selected: dict[str, Path] = {}
-    missing: list[str] = []
-    for role, candidates in definition.get(group, {}).items():
-        found = [directory / candidate for candidate in candidates if (directory / candidate).is_file()]
-        if len(found) > 1:
-            fail(f"multiple files supplied for {model} {role}: {', '.join(str(path) for path in found)}")
-        if found:
-            selected[role] = found[0]
-        elif required:
-            missing.append(" or ".join(str(directory / candidate) for candidate in candidates))
-    if missing:
-        hint = (
-            f"Download it again with: eink download --model {model} {version}"
-            if version else f"See {ROOT / 'docs/firmware.md'}."
-        )
-        fail("missing required firmware:\n  " + "\n  ".join(missing) + "\n" + hint)
-    return selected
-
-
-def firmware_for(model: str, definition: dict[str, Any], version: str | None = None) -> dict[str, Path]:
-    return selected_artifacts(model, definition, required=True, version=version) | selected_artifacts(
-        model, definition, required=False, version=version
-    )
-
-
-@dataclass(frozen=True)
-class FirmwareSource:
-    """Where a model's downloadable releases are listed and how they import."""
-
-    name: str
-    package: str
-    releases: Callable[[], list[ftvdb.Release]]
-    install: Callable[[Path, Path], object]
-
-
-def downloadable(definition: dict[str, Any]) -> bool:
-    return definition["builder"] == "tolino" or bool(
-        definition.get("ftvdb_package") and "recovery_import" in definition
-    )
-
-
-def firmware_source(model: str, definition: dict[str, Any]) -> FirmwareSource:
-    if definition["builder"] == "tolino":
-        # One update serves every Tolino; the importer picks the model's kernel.
-        return FirmwareSource(
-            "Kobo", "tolino", kobo.releases,
-            lambda package, destination: tolino.import_update(
-                package, destination, profile=definition["image_profile"],
-            ),
-        )
-    if not downloadable(definition):
-        supported = sorted(name for name, value in load_catalogue().items() if downloadable(value))
-        fail(f"firmware downloads are not supported for {model} (supported: {', '.join(supported)})")
-    package = definition["ftvdb_package"]
-    return FirmwareSource(
-        "FTVDB", package, lambda: ftvdb.releases(package),
-        lambda source, destination: import_recovery(
-            package=source, destination=destination, definition=definition,
-        ),
-    )
-
-
-def resolve_release(model: str, source: FirmwareSource, version: str) -> ftvdb.Release:
-    available = source.releases()
-    if not available:
-        fail(f"{source.name} lists no firmware for {model}")
-    if version == "latest":
-        return available[-1]
-    for release in available:
-        if release.version == version:
-            return release
-    fail(
-        f"{source.name} has no {version} release for {model} (available: "
-        + ", ".join(release.version for release in reversed(available)) + ")"
-    )
-
-
-def install_version(model: str, definition: dict[str, Any], version: str) -> str:
-    """Return a concrete installed firmware version, downloading it if needed."""
-    source = firmware_source(model, definition)
-    if version != "latest":
-        if not ftvdb.valid_version(version):
-            fail(f"invalid firmware version '{version}' (expected a version such as 5.20.1, or 'latest')")
-        if firmware_directory(model, version).is_dir():
-            return version
-    release = resolve_release(model, source, version)
-    destination = firmware_directory(model, release.version)
-    if destination.is_dir():
-        if version == "latest":
-            print(f"latest {definition['description']} firmware is {release.version} (already installed)")
-        return release.version
-    suffix = Path(urllib.parse.urlparse(release.urls[0]).path).suffix or ".bin"
-    cached = ftvdb.fetch(release, DOWNLOADS_ROOT / f"{source.package}-{release.version}{suffix}")
-    print(f"Importing firmware {release.version} into {destination.relative_to(ROOT)}", flush=True)
-    source.install(cached, destination)
-    cached.unlink()
-    return release.version
-
-
-def digest_files(definition: dict[str, Any], artifacts: dict[str, Path]) -> str:
-    digest = hashlib.sha256()
-    digest.update(json.dumps(definition, sort_keys=True).encode())
-    image_library = ROOT / "eink_emulator" / "images"
-    for path in sorted(image_library.glob("*.py")):
-        digest.update(path.name.encode())
-        digest.update(path.read_bytes())
-    override_groups = definition.get("rootfs_overrides", [definition["builder"]])
-    for group in ["network", "kobo-network", "kindle", *override_groups]:
-        overrides = ROOT / "guest-overrides" / group
-        if overrides.is_dir():
-            for path in sorted(path for path in overrides.rglob("*") if path.is_file()):
-                digest.update(group.encode())
-                digest.update(str(path.relative_to(overrides)).encode())
-                digest.update(path.read_bytes())
-    if definition["network"].get("usb", {}).get("service") == "ssh":
-        additions = ROOT / "guest-additions"
-        for path in sorted(path for path in additions.rglob("*") if path.is_file()):
-            if path.is_relative_to(addons.DOWNLOADS):
-                continue
-            digest.update(str(path.relative_to(additions)).encode())
-            digest.update(path.read_bytes())
-    for role, path in sorted(artifacts.items()):
-        digest.update(role.encode())
-        digest.update(path.name.encode())
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(8 * 1024 * 1024), b""):
-                digest.update(chunk)
-    return digest.hexdigest()
-
-
-def write_json(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
-    temporary.replace(path)
-
-
 def run_checked(command: list[str], **kwargs: Any) -> None:
     subprocess.run(command, check=True, **kwargs)
-
-
-def qemu_system(definition: dict[str, Any]) -> Path:
-    arch = definition.get("qemu_arch", "arm")
-    try:
-        return QEMU_SYSTEMS[arch]
-    except KeyError:
-        fail(f"unsupported QEMU architecture in model catalogue: {arch}")
-
-
-def require_qemu_tools(qemu: Path) -> None:
-    if not qemu.is_file() or not QEMU_IMG.is_file():
-        print("QEMU is not built; building it now.")
-        build_qemu()
-    if not qemu.is_file() or not QEMU_IMG.is_file():
-        fail("QEMU build completed without the required executables")
-
-
-def ensure_base(model: str, definition: dict[str, Any], artifacts: dict[str, Path]) -> tuple[Path, str]:
-    if definition["network"].get("usb", {}).get("service") == "ssh":
-        artifacts = artifacts | {"ssh_authorized_keys": ensure_login_key()}
-    fingerprint = digest_files(definition, artifacts)
-    base = BASES_ROOT / f"{model}-{fingerprint[:16]}.qcow2"
-    metadata = base.with_suffix(".json")
-    if base.is_file() and metadata.is_file():
-        return base, fingerprint
-
-    require_qemu_tools(qemu_system(definition))
-    BASES_ROOT.mkdir(parents=True, exist_ok=True)
-    staging_root = BUILD_ROOT / "tmp"
-    staging_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f"{model}-", dir=staging_root) as temporary:
-        raw = Path(temporary) / "disk.raw"
-        source = build_raw_image(model, definition, artifacts, raw)
-        families = base_families(ROOT, QEMU_IMG, model=model)
-        parents = families.get((model, source.stat().st_size), [])
-        write_base(QEMU_IMG, source, "raw", base, backing=parents[0] if parents else None)
-    write_json(metadata, {
-        "created": datetime.now(timezone.utc).isoformat(),
-        "firmware": {role: path.name for role, path in sorted(artifacts.items())},
-        "fingerprint": fingerprint,
-        "format": "qcow2",
-        "model": model,
-    })
-    return base, fingerprint
 
 
 def machine_directory(name: str) -> Path:
@@ -351,19 +133,6 @@ def read_machine(name: str) -> tuple[Path, dict[str, Any]]:
 def port(value: int) -> int:
     if not 1 <= value <= 65535:
         fail("SSH port must be between 1 and 65535")
-    return value
-
-
-def parse_profile(value: str | None, definition: dict[str, Any]) -> str | None:
-    supported = definition.get("device_profiles", [])
-    if not supported:
-        if value:
-            fail("--profile is not supported by this model")
-        return None
-    if not value:
-        fail("--profile is required for this model (choose from: " + ", ".join(supported) + ")")
-    if value not in supported:
-        fail(f"unsupported profile '{value}' (choose from: {', '.join(supported)})")
     return value
 
 
@@ -859,73 +628,55 @@ def command_models(_: argparse.Namespace) -> None:
 
 def command_firmware(_: argparse.Namespace) -> None:
     rows: list[tuple[str, ...]] = []
-    for model, definition in sorted(load_catalogue().items()):
+    catalogue = load_catalogue()
+    for model, definition in sorted(catalogue.items()):
         directory = FIRMWARE_ROOT / model
-        for required, group in ((True, "firmware"), (False, "optional_firmware")):
-            for role, candidates in definition.get(group, {}).items():
-                matches = [candidate for candidate in candidates if (directory / candidate).is_file()]
-                status = "present" if len(matches) == 1 else "missing" if not matches else "ambiguous"
-                expected = " | ".join(str(Path("firmware") / model / candidate) for candidate in candidates)
-                rows.append((model, role, "required" if required else "optional", status, expected))
+        for item in inventory(definition, directory):
+            expected = " | ".join(str(path.relative_to(ROOT)) for path in item.candidates)
+            rows.append((model, item.role, "required" if item.required else "optional", item.status, expected))
     print_table(("MODEL", "ARTIFACT", "NEED", "STATUS", "PATH"), rows)
     downloaded = [
-        (directory.parent.name, directory.name, str(directory.relative_to(ROOT)))
-        for directory in sorted(VERSIONS_ROOT.glob("*/[!.]*")) if directory.is_dir()
-    ] if VERSIONS_ROOT.is_dir() else []
+        (directory.parent.name, directory.name, status, str(directory.relative_to(ROOT)))
+        for model, definition in sorted(catalogue.items())
+        for directory, status in installed_versions(model, definition).items()
+    ]
     if downloaded:
         print("\nDownloaded firmware versions (use with create --firmware VERSION):")
-        print_table(("MODEL", "VERSION", "PATH"), downloaded)
-
-
-def installed_versions(model: str) -> set[str]:
-    directory = VERSIONS_ROOT / model
-    return {path.name for path in directory.glob("[!.]*") if path.is_dir()} if directory.is_dir() else set()
+        print_table(("MODEL", "VERSION", "STATUS", "PATH"), downloaded)
 
 
 def command_versions(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     source = firmware_source(args.model, definition)
     available = source.releases()
-    installed = installed_versions(args.model)
+    installed = {path.name: status for path, status in installed_versions(args.model, definition).items()}
     rows = [
         (release.version, str(release.code), release.uploaded or "-",
-         "installed" if release.version in installed else "-")
+         installed.get(release.version, "-"))
         for release in reversed(available)
     ]
     if rows:
         print_table(("VERSION", "BUILD", "RELEASED", "STATUS"), rows)
     else:
         print(f"{source.name} lists no firmware for {args.model}.")
-    for version in sorted(installed - {release.version for release in available}):
-        print(f"{version}: installed, no longer listed by {source.name}")
+    for version in sorted(installed.keys() - {release.version for release in available}):
+        print(f"{version}: {installed[version]}, no longer listed by {source.name}")
 
 
 def command_download(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     version = install_version(args.model, definition, args.version)
     print(f"{definition['description']} firmware {version}: {firmware_directory(args.model, version).relative_to(ROOT)}")
-    print(f"create a machine with: eink create NAME --model {args.model} --firmware {version}")
+    profiles = definition.get("device_profiles", [])
+    profile = f" --profile {profiles[0]}" if profiles else ""
+    print(f"create a machine with: eink create NAME --model {args.model}{profile} --firmware {version}")
 
 
 def command_import(args: argparse.Namespace) -> None:
     definition = model_definition(args.model)
     package = Path(args.package).resolve()
     destination = FIRMWARE_ROOT / args.model
-    if args.model in pocketbook_update.FAMILIES:
-        installed = pocketbook_update.import_update(package, destination, model=args.model)
-    elif definition["builder"] in {"remarkable1", "remarkable2", "remarkablepp"}:
-        from .images import remarkable
-        installed = remarkable.import_update(package, destination, model=definition["builder"])
-    elif definition["builder"] == "tolino":
-        installed = tolino.import_update(
-            package, destination, profile=definition["image_profile"],
-        )
-    else:
-        installed = import_recovery(
-            package=package,
-            destination=destination,
-            definition=definition,
-        )
+    installed = import_package(args.model, definition, package, destination)
     print(f"imported {definition['description']} firmware:")
     for role, path in installed.items():
         print(f"  {role}: {path.relative_to(ROOT)}")

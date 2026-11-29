@@ -36,7 +36,8 @@ Kindle downloads are verified against FTVDB's MD5 checksum and imported with
 KindleTool into `firmware/versions/MODEL/VERSION/`. Interrupted or stalled
 transfers resume where they stopped, both within a run and on the next run.
 The package is cached in `build/downloads/` until the import succeeds, so a
-failed import does not download it again.
+failed import does not download it again. If a version is missing required files,
+run `./eink download --model MODEL VERSION` to restore them.
 
 The four Tolino models download from Kobo's firmware CDN. Kobo's update
 service publishes no version history or checksums, so the supported release,

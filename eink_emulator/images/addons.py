@@ -15,9 +15,9 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ..workspace import ROOT
 from . import rootfs
 
-ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ROOT / "guest-additions" / "kindle"
 DOWNLOADS = SOURCES / "downloads"
 OPKG_FEED = "https://katadelos.github.io/eink-opkg-beta"

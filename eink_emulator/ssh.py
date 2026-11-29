@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .workspace import BUILD_ROOT
 
-LOGIN_KEY = Path(__file__).resolve().parents[1] / "build" / "ssh" / "id_ed25519"
+LOGIN_KEY = BUILD_ROOT / "ssh" / "id_ed25519"
 
 
 def ensure_login_key() -> Path:
